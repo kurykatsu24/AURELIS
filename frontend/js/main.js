@@ -158,6 +158,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (ipDisplay) ipDisplay.textContent = "API DISCONNECTED";
             if (statusText) statusText.textContent = "Backend Offline";
             if (statusDot) statusDot.className = "status-dot offline";
+
+            const lastScanEl = document.querySelector('.last-scan span');
+            if (lastScanEl) lastScanEl.textContent = "Connection Lost";
         }
     }
 
@@ -532,6 +535,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (!data.success) return;
 
+            // --- NEW: Update Top Bar Last Scan Time ---
+            const lastScanEl = document.querySelector('.last-scan span');
+            if (lastScanEl && data.last_scanned) {
+                // Convert UNIX timestamp from backend to localized time string
+                const scanTime = new Date(data.last_scanned * 1000).toLocaleTimeString([], { hour12: false });
+                lastScanEl.textContent = `Last Scan: ${scanTime}`;
+            }
+            // ------------------------------------------
+
             // 1. Instantly Inject UI Metrics (Zero Wait on Refresh)
             if (data.gateway_health) {
                 const latencyMetric = document.getElementById('metric-latency-val');
@@ -895,8 +907,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Network Topology Engine (Phase 9: Three.js Bridge)
-    const refreshMapBtn = document.getElementById('refresh-map-btn');
-
     function drawNetworkMap() {
         if (!window.networkTopology3D) return;
 
@@ -910,10 +920,6 @@ document.addEventListener('DOMContentLoaded', () => {
             drawNetworkMap();
         }
     });
-
-    if (refreshMapBtn) {
-        refreshMapBtn.addEventListener('click', drawNetworkMap);
-    }
 
     // Analytics & Reports Integration (Phase 7)
     let latencyChartInstance = null;
