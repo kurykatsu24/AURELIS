@@ -15,66 +15,87 @@ init_db() # Creates the aurelis.db file and tables if they don't exist
 latest_scan_cache = {
     "devices": [],
     "last_scanned": None,
-    "is_scanning": False
+    "is_scanning": False,
+    "gateway_health": {"latency": 0.0, "loss": 0.0}
 }
 cache_lock = threading.Lock()
 
-def background_network_scanner(interval=15):
-    """Continuously refreshes network inventory without blocking HTTP requests."""
-    while True:
-        with cache_lock:
-            latest_scan_cache["is_scanning"] = True
-        try:
-            devices = discover_devices(timeout=1.0)
-            log_scan(devices)
-            with cache_lock:
-                latest_scan_cache["devices"] = devices
-                latest_scan_cache["last_scanned"] = time.time()
-        except Exception as e:
-            print(f"Background scan error: {e}")
-        finally:
-            with cache_lock:
-                latest_scan_cache["is_scanning"] = False
-        time.sleep(interval)
+def run_scan_cycle():
+    """Executes a single asynchronous scan and gateway health check."""
+    with cache_lock:
+        latest_scan_cache["is_scanning"] = True
+    try:
+        # 1. Device Discovery
+        devices = discover_devices(timeout=1.0)
+        log_scan(devices)
+        
+        # 2. Gateway Health Ping (Provides lightweight latency/loss metrics for the Overview tab)
+        net_info = get_local_network_info()
+        # Safely guess the gateway IP by replacing the CIDR suffix with .1 (e.g., 192.168.86.1)
+        gateway_ip = net_info.get("network_cidr", "192.168.1.0/24").split('/')[0]
+        gateway_ip = gateway_ip.rsplit('.', 1)[0] + '.1' 
+        
+        ping_res = run_ping(gateway_ip, count=2) # Only 2 packets to prevent network strain
+        log_ping(
+            ip_address=ping_res.get("target"),
+            status=ping_res.get("status"),
+            loss=ping_res.get("packet_loss_percent"),
+            latency=ping_res.get("avg_latency_ms")
+        )
 
-scan_thread = threading.Thread(target=background_network_scanner, daemon=True)
-scan_thread.start()
+        with cache_lock:
+            latest_scan_cache["devices"] = devices
+            latest_scan_cache["last_scanned"] = time.time()
+            latest_scan_cache["gateway_health"] = {
+                "latency": ping_res.get("avg_latency_ms", 0.0),
+                "loss": ping_res.get("packet_loss_percent", 0.0)
+            }
+    except Exception as e:
+        print(f"Scan error: {e}")
+    finally:
+        with cache_lock:
+            latest_scan_cache["is_scanning"] = False
 # ---------------------------------
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
     """Phase 1: Simple liveness check to ensure Flask is running."""
-    return jsonify({
-        "success": True,
-        "status": "healthy"
-    }), 200
+    return jsonify({"success": True, "status": "healthy"}), 200
 
 @app.route('/api/network/info', methods=['GET'])
 def network_info():
     """Phase 2: Retrieve active outbound IP and CIDR subnet block."""
     try:
         info = get_local_network_info()
-        return jsonify({
-            "success": True,
-            "local_ip": info.get("local_ip"),
-            "network_cidr": info.get("network_cidr")
-        }), 200
+        return jsonify({"success": True, "local_ip": info.get("local_ip"), "network_cidr": info.get("network_cidr")}), 200
     except Exception as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 500
+        return jsonify({"success": False, "error": str(e)}), 500
 
 @app.route('/api/devices', methods=['GET'])
 def get_devices():
-    """Phase 4: Return immediate cached network snapshot without blocking."""
+    """Phase 4: Return network snapshot and trigger scans synchronously with UI polling."""
+    from flask import request
+    
+    # Listen for the frontend dictating a new scan cycle
+    trigger = request.args.get('trigger') == 'true'
+    
+    with cache_lock:
+        is_scanning = latest_scan_cache["is_scanning"]
+    
+    # Spawn the scanner thread ONLY if requested and not already running
+    if trigger and not is_scanning:
+        threading.Thread(target=run_scan_cycle, daemon=True).start()
+        is_scanning = True
+        time.sleep(0.1) # Brief pause to allow the lock to engage
+        
     with cache_lock:
         return jsonify({
             "success": True,
             "count": len(latest_scan_cache["devices"]),
             "devices": latest_scan_cache["devices"],
             "last_scanned": latest_scan_cache["last_scanned"],
-            "is_scanning": latest_scan_cache["is_scanning"]
+            "gateway_health": latest_scan_cache["gateway_health"],
+            "is_scanning": latest_scan_cache["is_scanning"] or is_scanning
         }), 200
 
 @app.route('/api/diagnostics/ping', methods=['POST'])

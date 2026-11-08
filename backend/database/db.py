@@ -70,6 +70,13 @@ def clear_all_history():
         cursor.execute("DELETE FROM device_history")
         cursor.execute("DELETE FROM network_scans")
         cursor.execute("DELETE FROM ping_logs")
+        
+        # Reset SQLite auto-increment counters so IDs start back at #1
+        try:
+            cursor.execute("DELETE FROM sqlite_sequence WHERE name IN ('network_scans', 'ping_logs', 'device_history')")
+        except sqlite3.OperationalError:
+            pass # Failsafe if the sequence table hasn't been generated yet
+            
         conn.commit()
 
 def get_all_scans_for_export():
