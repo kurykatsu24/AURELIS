@@ -199,7 +199,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 maintainAspectRatio: false,
                 rotation: -90,
                 circumference: 180,
-                cutout: '80%',
+                cutout: '75%',
                 plugins: {
                     legend: { display: false },
                     tooltip: { enabled: false }
@@ -501,110 +501,153 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Network Scan Fetch & Execution Logic
-    async function executeScan() {
+    // ==========================================
+    // Network Scan Master State Machine & Timers
+    // ==========================================
+    let uiTimerId = null;
+    let scanElapsedSeconds = 0;
+    let restRemainingSeconds = 0;
+    let isCurrentlyScanning = false;
+
+    function setScanButtonState(state, seconds = 0) {
+        if (!scanBtn) return;
+        if (state === 'scanning') {
+            scanBtn.disabled = true;
+            scanBtn.innerHTML = `<i data-lucide="loader"></i> Scanning (${seconds}s)`;
+        } else if (state === 'resting') {
+            scanBtn.disabled = false;
+            scanBtn.innerHTML = `<i data-lucide="clock"></i> Next scan in ${seconds}s`;
+        } else if (state === 'manual') {
+            scanBtn.disabled = false;
+            scanBtn.innerHTML = `<i data-lucide="refresh-cw"></i> Scan Network`;
+        }
+        lucide.createIcons();
+    }
+
+    async function fetchAndSyncNetworkState(triggerNewScan = false) {
         try {
-            const response = await fetch(`${API_BASE_URL}/devices`);
+            const url = triggerNewScan ? `${API_BASE_URL}/devices?trigger=true` : `${API_BASE_URL}/devices`;
+            const response = await fetch(url);
             const data = await response.json();
 
-            if (data.success) {
-                // UI Feedback: Sync button spinner with backend's actual scanning state
-                if (scanBtn) {
-                    if (data.is_scanning) {
-                        scanBtn.disabled = true;
-                        scanBtn.innerHTML = `<i data-lucide="loader"></i> Scanning...`;
-                    } else {
-                        scanBtn.disabled = false;
-                        scanBtn.innerHTML = `<i data-lucide="refresh-cw"></i> Scan Network`;
-                    }
-                    lucide.createIcons();
+            if (!data.success) return;
+
+            // 1. Instantly Inject UI Metrics (Zero Wait on Refresh)
+            if (data.gateway_health) {
+                const latencyMetric = document.getElementById('metric-latency-val');
+                const lossMetric = document.getElementById('metric-loss-val');
+                if (latencyMetric) latencyMetric.innerHTML = `${data.gateway_health.latency} <span class="unit">ms</span>`;
+                if (lossMetric) lossMetric.innerHTML = `${data.gateway_health.loss} <span class="unit">%</span>`;
+            }
+
+            let newDevicesFound = 0;
+            let lastNewDeviceName = "";
+
+            data.devices.forEach(device => {
+                if (!deviceTracker.has(device.mac_address)) {
+                    device.firstSeen = new Date();
+                    deviceTracker.set(device.mac_address, device);
+                    newDevicesFound++;
+                    lastNewDeviceName = device.hostname || device.ip_address;
+                } else {
+                    const existing = deviceTracker.get(device.mac_address);
+                    existing.ip_address = device.ip_address;
+                    if (existing.status !== 'unreachable') existing.status = device.status;
+                }
+            });
+
+            if (metricDiscovered) metricDiscovered.textContent = deviceTracker.size;
+            renderDevices(); // Forces UI tables and charts to update instantly
+
+            // 2. Timer & State Management
+            if (data.is_scanning) {
+                // Backend is actively scanning. Start counting up.
+                if (!isCurrentlyScanning) {
+                    isCurrentlyScanning = true;
+                    scanElapsedSeconds = 0;
+                    clearInterval(uiTimerId);
+                    setScanButtonState('scanning', scanElapsedSeconds);
+
+                    uiTimerId = setInterval(() => {
+                        scanElapsedSeconds++;
+                        setScanButtonState('scanning', scanElapsedSeconds);
+                    }, 1000);
                 }
 
-                let newDevicesFound = 0;
-                let lastNewDeviceName = "";
+                // Fast-poll backend every 1 second to see when it finishes
+                setTimeout(() => fetchAndSyncNetworkState(false), 1000);
 
-                data.devices.forEach(device => {
-                    if (!deviceTracker.has(device.mac_address)) {
-                        device.firstSeen = new Date();
-                        deviceTracker.set(device.mac_address, device);
-                        newDevicesFound++;
-                        lastNewDeviceName = device.hostname || device.ip_address;
-                    } else {
-                        const existing = deviceTracker.get(device.mac_address);
-                        existing.ip_address = device.ip_address;
-                        if (existing.status !== 'unreachable') {
-                            existing.status = device.status;
+            } else {
+                // Scan is fully complete and resting phase begins.
+                if (isCurrentlyScanning) {
+                    isCurrentlyScanning = false;
+                    clearInterval(uiTimerId);
+
+                    // Update History & Activity ONLY when a scan transitions from active to finished
+                    pushLiveNetworkPerformanceData(deviceTracker.size);
+                    const historySection = document.getElementById('history');
+                    if (historySection && historySection.classList.contains('active')) fetchHistory();
+
+                    // ---> YOUR RECENT ACTIVITY LOGIC STRICTLY PRESERVED <---
+                    if (recentActivityList) {
+                        const now = new Date().toLocaleTimeString([], { hour12: false });
+                        let activityHTML = `
+                            <li>
+                                <span class="activity-time">${now}</span>
+                                <span class="activity-desc">Network scan completed. Found ${deviceTracker.size} devices in ${scanElapsedSeconds}s.</span>
+                            </li>
+                        `;
+
+                        if (newDevicesFound > 0) {
+                            activityHTML = `
+                                <li>
+                                    <span class="activity-time" style="color: var(--color-online);">${now}</span>
+                                    <span class="activity-desc">New device discovered: ${lastNewDeviceName}</span>
+                                </li>
+                            ` + activityHTML;
+                        }
+
+                        recentActivityList.insertAdjacentHTML('afterbegin', activityHTML);
+                        while (recentActivityList.children.length > 3) {
+                            recentActivityList.removeChild(recentActivityList.lastChild);
                         }
                     }
-                });
-
-                if (metricDiscovered) metricDiscovered.textContent = deviceTracker.size;
-
-                // Phase 10: Update Recent Activity Feed
-                if (recentActivityList) {
-                    const now = new Date().toLocaleTimeString([], { hour12: false });
-                    let activityHTML = `
-                        <li>
-                            <span class="activity-time">${now}</span>
-                            <span class="activity-desc">Network scan completed. Found ${deviceTracker.size} devices.</span>
-                        </li>
-                    `;
-
-                    if (newDevicesFound > 0) {
-                        activityHTML = `
-                            <li>
-                                <span class="activity-time" style="color: var(--color-online);">${now}</span>
-                                <span class="activity-desc">New device discovered: ${lastNewDeviceName}</span>
-                            </li>
-                        ` + activityHTML;
-                    }
-
-                    // Keep only the 4 most recent activities
-                    recentActivityList.insertAdjacentHTML('afterbegin', activityHTML);
-                    while (recentActivityList.children.length > 3) {
-                        recentActivityList.removeChild(recentActivityList.lastChild);
-                    }
                 }
 
-                renderDevices();
-                pushLiveNetworkPerformanceData(deviceTracker.size);
-            } else {
-                console.error("Scan failed:", data.error);
+                // Start the countdown timer for the next cycle
+                const delayMs = parseInt(localStorage.getItem('aurelis-scan-interval') || '15000', 10);
+
+                if (delayMs === 0) {
+                    setScanButtonState('manual');
+                } else {
+                    restRemainingSeconds = delayMs / 1000;
+                    setScanButtonState('resting', restRemainingSeconds);
+
+                    clearInterval(uiTimerId);
+                    uiTimerId = setInterval(() => {
+                        restRemainingSeconds--;
+                        if (restRemainingSeconds <= 0) {
+                            clearInterval(uiTimerId);
+                            // Timer hit zero, trigger the next scan automatically
+                            fetchAndSyncNetworkState(true);
+                        } else {
+                            setScanButtonState('resting', restRemainingSeconds);
+                        }
+                    }, 1000);
+                }
             }
         } catch (error) {
-            console.error("Error fetching devices:", error);
+            console.error("Network state sync failed:", error);
+            setScanButtonState('manual');
         }
     }
 
     if (scanBtn) {
-        scanBtn.addEventListener('click', executeScan);
-    }
-
-    // Visibility-Aware Polling Loop (Self-scheduling setTimeout chain)
-    let pollTimerId = null;
-
-    async function pollNetworkState() {
-        if (pollTimerId) {
-            clearTimeout(pollTimerId);
-            pollTimerId = null;
-        }
-
-        const delaySetting = localStorage.getItem('aurelis-scan-interval') || '15000';
-        const delay = parseInt(delaySetting, 10);
-
-        if (!document.hidden && delay > 0) {
-            await executeScan();
-
-            // Auto-refresh the History tab if the user is currently looking at it
-            const historySection = document.getElementById('history');
-            if (historySection && historySection.classList.contains('active')) {
-                fetchHistory();
-            }
-        }
-
-        if (delay > 0) {
-            pollTimerId = setTimeout(pollNetworkState, delay);
-        }
+        // Manual Override: Abort any resting countdown and force a fresh scan
+        scanBtn.addEventListener('click', () => {
+            clearInterval(uiTimerId);
+            fetchAndSyncNetworkState(true);
+        });
     }
 
     // Pause / Resume polling dynamically based on Page Visibility API
@@ -1112,6 +1155,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Initialize the Overview Performance Chart
     updateNetworkPerformanceChart();
+
+    fetchAndSyncNetworkState(false);
 
     // Auto-trigger visibility-aware network scan polling on initial page load
     window.addEventListener('load', () => {
