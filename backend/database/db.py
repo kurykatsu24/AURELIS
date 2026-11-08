@@ -112,14 +112,22 @@ def get_network_statistics():
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        # Aggregates ping data grouping by IP Address
+        
+        # Use a CTE (Common Table Expression) to only analyze the 50 most recent pings per IP
+        # This prevents ancient latency spikes from permanently ruining the Average Latency metric
         cursor.execute("""
+            WITH RecentPings AS (
+                SELECT ip_address, avg_latency_ms, packet_loss_percent,
+                       ROW_NUMBER() OVER(PARTITION BY ip_address ORDER BY timestamp DESC) as rn
+                FROM ping_logs
+            )
             SELECT ip_address, 
-                   COUNT(id) as total_tests,
+                   COUNT(*) as total_tests,
                    ROUND(AVG(avg_latency_ms), 2) as avg_latency, 
                    ROUND(MAX(avg_latency_ms), 2) as max_latency, 
                    ROUND(AVG(packet_loss_percent), 2) as avg_packet_loss 
-            FROM ping_logs 
+            FROM RecentPings 
+            WHERE rn <= 50
             GROUP BY ip_address
             ORDER BY avg_latency DESC
         """)

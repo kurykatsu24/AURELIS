@@ -496,11 +496,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 // We don't need a second update() here because we updated before calculating
             }
-
-            // 3. Update Network Map if active
-            if (document.getElementById('map').classList.contains('active')) {
-                drawNetworkMap();
-            }
         }
     }
 
@@ -600,6 +595,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     const historySection = document.getElementById('history');
                     if (historySection && historySection.classList.contains('active')) fetchHistory();
 
+                    // --- NEW: Fix Topology Thrashing (Only redraw when scan finishes) ---
+                    if (document.getElementById('map').classList.contains('active')) drawNetworkMap();
+
                     // ---> YOUR RECENT ACTIVITY LOGIC STRICTLY PRESERVED <---
                     if (recentActivityList) {
                         const now = new Date().toLocaleTimeString([], { hour12: false });
@@ -627,11 +625,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 // Start the countdown timer for the next cycle
-                const delayMs = parseInt(localStorage.getItem('aurelis-scan-interval') || '15000', 10);
+                const delaySetting = localStorage.getItem('aurelis-scan-interval') || '15000';
+                const delayMs = parseInt(delaySetting, 10);
 
-                if (delayMs === 0) {
+                if (delayMs === -1) {
+                    // Manual Scans Only
                     setScanButtonState('manual');
+                } else if (delayMs === 0) {
+                    // Aggressive (0s rest) - Instantly trigger the next scan
+                    setScanButtonState('resting', 0);
+                    setTimeout(() => fetchAndSyncNetworkState(true), 500);
                 } else {
+                    // Balanced or Relaxed (Countdown)
                     restRemainingSeconds = delayMs / 1000;
                     setScanButtonState('resting', restRemainingSeconds);
 
@@ -712,7 +717,14 @@ document.addEventListener('DOMContentLoaded', () => {
                             break;
                         }
                     }
-                    renderDevices(); // Forces UI, badges, and progress bars to update immediately
+                    renderDevices(); // Forces UI, badges, and progress bars to update immediate    
+
+                    // --- NEW: Force Analytics to recalculate in the background ---
+                    const historySection = document.getElementById('history');
+                    if (historySection && historySection.classList.contains('active')) fetchHistory();
+                    loadAnalyticsDashboard();
+                    // -------------------------------------------------------------
+
                 } else {
                     alert("Diagnostic error: " + result.error);
                 }
@@ -954,6 +966,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
 
                 // Prepare Data for Charts
+                // Since this groups by IP, we will use the IP as the label for the Bar Chart, 
+                // but we will format the Line Chart to just show the trend curve cleanly.
                 const labels = statsData.map(s => s.ip_address);
                 const avgLatencies = statsData.map(s => s.avg_latency);
                 const packetLosses = statsData.map(s => s.avg_packet_loss);
@@ -970,7 +984,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 latencyChartInstance = new Chart(latCtx, {
                     type: 'line',
                     data: {
-                        labels: labels,
+                        labels: labels, // X-axis now clearly shows which IP is being averaged
                         datasets: [{
                             label: 'Avg Latency (ms)',
                             data: avgLatencies,
@@ -978,7 +992,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             backgroundColor: latGradient,
                             borderWidth: 2,
                             fill: true,
-                            tension: 0.4, // Smooth curves like the reference image
+                            tension: 0.4,
                             pointBackgroundColor: '#08090C',
                             pointBorderColor: '#EA7B94',
                             pointBorderWidth: 2,
@@ -991,8 +1005,15 @@ document.addEventListener('DOMContentLoaded', () => {
                         maintainAspectRatio: false,
                         plugins: { legend: { display: false } },
                         scales: {
-                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' } },
-                            x: { grid: { display: false }, ticks: { color: '#a7a9b2' } }
+                            y: {
+                                grid: { color: 'rgba(255,255,255,0.05)' },
+                                ticks: { color: '#a7a9b2' },
+                                beginAtZero: true
+                            },
+                            x: {
+                                grid: { display: false },
+                                ticks: { color: '#a7a9b2' }
+                            }
                         }
                     }
                 });
