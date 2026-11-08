@@ -829,11 +829,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!securityAlertsContainer) return;
 
         if (refreshSecurityBtn) {
+            refreshSecurityBtn.disabled = true;
             refreshSecurityBtn.innerHTML = `<i data-lucide="loader"></i> Auditing...`;
             lucide.createIcons();
         }
 
         try {
+            // Artificial UX delay: Gives the audit button "visual weight" so it doesn't feel broken
+            await new Promise(resolve => setTimeout(resolve, 1200));
+
             const response = await fetch(`${API_BASE_URL}/security/alerts`);
             const data = await response.json();
 
@@ -841,7 +845,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 securityAlertsContainer.innerHTML = '';
 
                 data.data.forEach(alert => {
-                    // Map the threat type to specific Luxury Tech CSS colors
                     let borderColor = 'rgba(255, 255, 255, 0.1)';
                     let iconColor = '#fff';
 
@@ -855,8 +858,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         borderColor = 'rgba(0, 255, 128, 0.5)';
                         iconColor = '#00ff80';
                     } else if (alert.type === 'info') {
-                        borderColor = 'rgba(0, 150, 255, 0.5)';
-                        iconColor = '#0096ff';
+                        borderColor = 'rgba(81, 167, 248, 0.5)'; // Changed to blue for standard info
+                        iconColor = '#51A7F8';
                     }
 
                     const card = document.createElement('div');
@@ -890,6 +893,7 @@ document.addEventListener('DOMContentLoaded', () => {
             securityAlertsContainer.innerHTML = `<div class="panel" style="color: #ff3c3c;">Failed to connect to Security Engine.</div>`;
         } finally {
             if (refreshSecurityBtn) {
+                refreshSecurityBtn.disabled = false;
                 refreshSecurityBtn.innerHTML = `<i data-lucide="shield-check"></i> Run Security Audit`;
                 lucide.createIcons();
             }

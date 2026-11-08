@@ -208,50 +208,65 @@ def security_alerts():
         devices = get_latest_scan_devices()
         pings = get_recent_pings(limit=10)
         
+        # Determine Gateway IP for contextual rules
+        net_info = get_local_network_info()
+        gateway_ip = net_info.get("network_cidr", "192.168.1.0/24").split('/')[0]
+        gateway_ip = gateway_ip.rsplit('.', 1)[0] + '.1'
+        
         alerts = []
         
-        # Rule 1: Device Authentication / Unknown Nodes
+        # 1. Unrecognized Devices Check
         unknown_count = sum(1 for d in devices if d.get('hostname', 'Unknown') == 'Unknown')
         if unknown_count > 0:
             alerts.append({
-                "id": "SEC-001",
-                "type": "warning",
-                "icon": "shield-alert",
+                "id": "SEC-001", "type": "warning", "icon": "shield-alert",
                 "title": "Unrecognized Devices on Network",
                 "message": f"Detected {unknown_count} device(s) with unresolved hostnames.",
                 "recommendation": "Review the Device Inventory and verify these MAC addresses belong to trusted personal hardware."
             })
             
-        # Rule 2: Reachability / Dead Nodes
+        # 2. Unreachable Hosts (Minimum Requirement)
         unreachable_count = sum(1 for d in devices if d.get('status') in ['unreachable', 'offline', 'error'])
         if unreachable_count > 0:
             alerts.append({
-                "id": "SEC-002",
-                "type": "info",
-                "icon": "wifi-off",
-                "title": "Offline or Stealth Nodes",
+                "id": "SEC-002", "type": "info", "icon": "wifi-off",
+                "title": "Unreachable Hosts Detected",
                 "message": f"{unreachable_count} previously discovered device(s) are currently unreachable.",
                 "recommendation": "If these devices should be active, verify their power state. Otherwise, they may be battery-saving mobile devices."
             })
             
-        # Rule 3: High Latency Check
-        high_latency = [p for p in pings if p.get('avg_latency_ms', 0) > 100]
+        # 3. Weak Connectivity Alerts (Minimum Requirement)
+        high_latency = [p for p in pings if p.get('avg_latency_ms', 0) > 100 or p.get('packet_loss_percent', 0) > 0]
         if high_latency:
             alerts.append({
-                "id": "SEC-003",
-                "type": "critical",
-                "icon": "activity",
-                "title": "Degraded Network Performance",
-                "message": "Detected latency over 100ms in recent ping diagnostic tests.",
+                "id": "SEC-003", "type": "critical", "icon": "activity",
+                "title": "Weak Connectivity Alert",
+                "message": "Detected latency over 100ms or packet loss in recent diagnostic tests.",
                 "recommendation": "Check for bandwidth hogs, ISP throttling, or excessive wireless interference."
             })
             
-        # If no issues are found, return a clean bill of health
+        # 4. Basic Firewall Recommendations (Minimum Requirement)
+        alerts.append({
+            "id": "SEC-004", "type": "warning", "icon": "lock",
+            "title": "Basic Firewall Configuration",
+            "message": f"AURELIS detects you are operating on the {net_info.get('network_cidr')} subnet.",
+            "recommendation": "Ensure your router's SPI (Stateful Packet Inspection) firewall is active and UPnP is disabled to prevent unauthorized external access."
+        })
+        
+        # 5. Password Security Reminders (Minimum Requirement)
+        common_gateways = ["192.168.1.1", "192.168.0.1", "10.0.0.1", "192.168.86.1"]
+        if gateway_ip in common_gateways:
+            alerts.append({
+                "id": "SEC-005", "type": "info", "icon": "key",
+                "title": "Password Security Reminder",
+                "message": f"Your gateway IP ({gateway_ip}) is a common factory default.",
+                "recommendation": "Ensure you have changed the default admin password on your router, and consider updating your Wi-Fi password if it hasn't been changed recently."
+            })
+            
+        # Clean bill of health fallback
         if not alerts:
             alerts.append({
-                "id": "SEC-OK",
-                "type": "success",
-                "icon": "shield-check",
+                "id": "SEC-OK", "type": "success", "icon": "shield-check",
                 "title": "Network Secure",
                 "message": "No immediate security vulnerabilities or performance anomalies detected.",
                 "recommendation": "Continue standard baseline monitoring."
