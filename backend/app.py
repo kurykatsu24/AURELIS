@@ -285,6 +285,27 @@ def reports_statistics():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+@app.route('/api/reports/trend/<string:ip_address>', methods=['GET'])
+def reports_latency_trend_ip(ip_address):
+    """Phase 7: Fetch historical ping latencies for a specific target IP."""
+    from backend.database.db import get_ping_trend_for_ip
+    try:
+        pings = get_ping_trend_for_ip(ip_address, limit=25)
+        pings.reverse() # Oldest to newest for left-to-right charting
+        
+        labels = [p['timestamp'] for p in pings]
+        latency_data = [p['avg_latency_ms'] for p in pings]
+        loss_data = [p['packet_loss_percent'] for p in pings]
+        
+        return jsonify({
+            "success": True, 
+            "labels": labels,
+            "latency": latency_data,
+            "loss": loss_data
+        }), 200
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
 @app.route('/api/network/performance', methods=['GET'])
 def network_performance_chart():
     """Phase 10: Fetch historical device counts for the Overview line chart."""

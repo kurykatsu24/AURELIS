@@ -132,3 +132,16 @@ def get_network_statistics():
             ORDER BY avg_latency DESC
         """)
         return [dict(row) for row in cursor.fetchall()]
+
+def get_ping_trend_for_ip(ip_address, limit=20):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT timestamp, avg_latency_ms, packet_loss_percent 
+            FROM ping_logs 
+            WHERE ip_address = ? 
+            ORDER BY timestamp DESC 
+            LIMIT ?
+        """, (ip_address, limit))
+        return [dict(row) for row in cursor.fetchall()]

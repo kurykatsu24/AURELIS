@@ -96,7 +96,7 @@ class Topology3D {
 
         // Add white outline (EdgesGeometry)
         const edges = new THREE.EdgesGeometry(geometry);
-        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 });
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
         const outline = new THREE.LineSegments(edges, lineMat);
 
         // Add white outer glow (Sprite)
@@ -104,9 +104,9 @@ class Topology3D {
         glowCanvas.width = 128; glowCanvas.height = 128;
         const ctx = glowCanvas.getContext('2d');
         const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-        gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-        gradient.addColorStop(0.1, 'rgba(255, 255, 255, 0.65)');
-        gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.12)');
+        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
+        gradient.addColorStop(0.1, 'rgba(255, 255, 255, 0.35)');
+        gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.05)');
         gradient.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = gradient;
         ctx.fillRect(0, 0, 128, 128);
@@ -162,7 +162,7 @@ class Topology3D {
 
         // White frame outline
         const edges = new THREE.EdgesGeometry(geometry);
-        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
         const outline = new THREE.LineSegments(edges, lineMat);
 
         // White outer glow (Sprite)
@@ -170,9 +170,9 @@ class Topology3D {
         glowCanvas.width = 128; glowCanvas.height = 128;
         const ctx = glowCanvas.getContext('2d');
         const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-        gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-        gradient.addColorStop(0.3, 'rgba(255, 255, 255, 0.54)');
-        gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.12)');
+        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.60)');
+        gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.25)');
+        gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.05)');
         gradient.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = gradient;
         ctx.fillRect(0, 0, 128, 128);

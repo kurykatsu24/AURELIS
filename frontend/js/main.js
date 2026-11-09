@@ -216,7 +216,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Phase 10: Render Network Performance Line Chart
     // Phase 10: Initial Load of Network Performance History
+
+    // Custom Chart.js Plugin to add a white neon glow to line datasets
+    const neonGlowPlugin = {
+        id: 'neonGlow',
+        beforeDatasetDraw(chart, args, options) {
+            const ctx = chart.ctx;
+            if (chart.config.type === 'line' && args.meta.type === 'line') {
+                ctx.save();
+
+                // Set the glow color strictly to white, ignoring the dataset's border color
+                ctx.shadowColor = '#ee7c97b6';
+
+                // Tip: If pure white is too intense, use an rgba value like 'rgba(255, 255, 255, 0.6)'
+                ctx.shadowBlur = 20;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+            }
+        },
+        afterDatasetDraw(chart, args, options) {
+            chart.ctx.restore();
+        }
+    };
+
     async function updateNetworkPerformanceChart() {
+
         if (typeof DESIGN_MODE !== 'undefined' && DESIGN_MODE) return;
 
         const perfCtx = document.getElementById('overview-performance-chart');
@@ -226,8 +250,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Define Gradient
         let perfGradient = ctx.createLinearGradient(0, 0, 0, 400);
-        perfGradient.addColorStop(0, 'rgba(255, 255, 255, 0.8)');
-        perfGradient.addColorStop(0.3, 'rgba(234, 123, 148, 0.5)');
+
+        perfGradient.addColorStop(0, 'rgba(232, 112, 140, 0.4)');
+        perfGradient.addColorStop(0.4, 'rgba(226, 99, 129, 0.2)');
         perfGradient.addColorStop(1, 'rgba(234, 123, 148, 0.0)');
 
         let initialLabels = [];
@@ -260,13 +285,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 datasets: [{
                     label: 'Total Connected Devices',
                     data: initialData,
-                    borderColor: '#EA7B94',
+                    borderColor: '#f8beccff',
                     backgroundColor: perfGradient,
                     borderWidth: 3,
                     fill: true,
                     tension: 0.4,
-                    pointBackgroundColor: '#FFFFFF',
-                    pointBorderColor: '#EA7B94',
+                    pointBackgroundColor: '#000000ff',
+                    pointBorderColor: '#f8beccff',
                     pointBorderWidth: 2,
                     pointRadius: 4,
                     pointHoverRadius: 7
@@ -299,7 +324,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     }
                 }
-            }
+            },
+            plugins: [neonGlowPlugin]
         });
     }
 
@@ -594,6 +620,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     pushLiveNetworkPerformanceData(deviceTracker.size);
                     const historySection = document.getElementById('history');
                     if (historySection && historySection.classList.contains('active')) fetchHistory();
+
+                    // ---> NEW: TRIGGER LIVE ANALYTICS REFRESH <---
+                    const reportsSection = document.getElementById('reports');
+                    if (reportsSection && reportsSection.classList.contains('active')) {
+                        loadAnalyticsDashboard();
+                    }
+                    // ---------------------------------------------
 
                     // --- NEW: Fix Topology Thrashing (Only redraw when scan finishes) ---
                     if (document.getElementById('map').classList.contains('active')) drawNetworkMap();
@@ -940,61 +973,179 @@ document.addEventListener('DOMContentLoaded', () => {
     // Analytics & Reports Integration (Phase 7)
     let latencyChartInstance = null;
     let packetLossChartInstance = null;
+    let currentSelectedIP = null; // Track the currently viewed IP to prevent UI jumping
+
+    // Dedicated plugin for the Analytics Chart (Subtle hue-matched glow)
+    const dynamicGlowPlugin = {
+        id: 'dynamicGlow',
+        beforeDatasetDraw(chart, args, options) {
+            const ctx = chart.ctx;
+            if (chart.config.type === 'line' && args.meta.type === 'line') {
+                ctx.save();
+
+                // Bypass the compiled options and grab our custom variable directly from the raw dataset
+                const datasetIndex = args.meta.index;
+                const rawDataset = chart.data.datasets[datasetIndex];
+
+                // Use our custom glowColor, and safely fallback to the borderColor just in case
+                const glowColor = rawDataset.glowColor || rawDataset.borderColor;
+
+                ctx.shadowColor = glowColor;
+                ctx.shadowBlur = 10;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+            }
+        },
+        afterDatasetDraw(chart, args, options) {
+            chart.ctx.restore();
+        }
+    };
+
+    // Procedurally generates a split color palette based on the IP string
+    function getColorForIP(ip) {
+        let hash = 0;
+        for (let i = 0; i < ip.length; i++) {
+            hash = ip.charCodeAt(i) + ((hash << 5) - hash);
+        }
+        const hue = Math.abs(hash) % 360;
+
+        return {
+            almostWhiteLine: `hsl(${hue}, 60%, 78%)`, // High lightness, pale tint
+            vibrantGlow: `hsl(${hue}, 50%, 50%)`,     // High saturation, rich neon
+            tableHighlight: `hsl(${hue}, 70%, 65%)`,  // Standard UI accent
+            bgTop: `hsla(${hue}, 70%, 65%, 0.4)`,
+            bgBottom: `hsla(${hue}, 70%, 65%, 0.0)`
+        };
+    }
 
     async function loadAnalyticsDashboard() {
         const statsBody = document.getElementById('statistics-table-body');
         if (!statsBody) return;
 
         try {
-            const response = await fetch(`${API_BASE_URL}/reports/statistics`);
-            const result = await response.json();
+            const statsRes = await fetch(`${API_BASE_URL}/reports/statistics`);
+            const statsResult = await statsRes.json();
 
-            if (result.success && result.data.length > 0) {
-                const statsData = result.data;
-
-                // 1. Populate Statistics Table
+            if (statsResult.success && statsResult.data.length > 0) {
+                const statsData = statsResult.data;
                 statsBody.innerHTML = '';
-                statsData.forEach(stat => {
+
+                statsData.forEach((stat) => {
                     const tr = document.createElement('tr');
+                    tr.style.cursor = 'pointer';
+                    tr.style.transition = 'background-color 0.2s ease, border-left 0.2s ease';
+                    tr.dataset.ip = stat.ip_address;
+                    tr.dataset.selected = 'false';
+
                     tr.innerHTML = `
                         <td class="font-mono">${stat.ip_address}</td>
                         <td class="font-mono">${stat.avg_latency} ms</td>
                         <td class="font-mono">${stat.max_latency} ms</td>
                         <td class="font-mono">${stat.avg_packet_loss}%</td>
                     `;
+
+                    // Hover Effects
+                    tr.addEventListener('mouseenter', () => {
+                        if (tr.dataset.selected !== 'true') tr.style.backgroundColor = 'rgba(255, 255, 255, 0.02)';
+                    });
+                    tr.addEventListener('mouseleave', () => {
+                        if (tr.dataset.selected !== 'true') tr.style.backgroundColor = 'transparent';
+                    });
+
+                    // Click to Select & Render
+                    tr.addEventListener('click', () => {
+                        // Reset all rows
+                        Array.from(statsBody.children).forEach(row => {
+                            row.style.backgroundColor = 'transparent';
+                            row.style.borderLeft = 'none';
+                            row.dataset.selected = 'false';
+                        });
+
+                        // Highlight active row using the new variable
+                        const colors = getColorForIP(stat.ip_address);
+                        tr.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
+                        tr.style.borderLeft = `3px solid ${colors.baseColor}`; // <--- UPDATE THIS
+                        tr.dataset.selected = 'true';
+
+                        // Save the state so the live-refresh doesn't force a jump
+                        currentSelectedIP = stat.ip_address;
+
+                        renderTrendCharts(stat.ip_address, colors);
+                    });
+
                     statsBody.appendChild(tr);
                 });
 
-                // Prepare Data for Charts
-                // Since this groups by IP, we will use the IP as the label for the Bar Chart, 
-                // but we will format the Line Chart to just show the trend curve cleanly.
-                const labels = statsData.map(s => s.ip_address);
-                const avgLatencies = statsData.map(s => s.avg_latency);
-                const packetLosses = statsData.map(s => s.avg_packet_loss);
+                window.currentStatsData = statsData;
 
-                // 2. Render Latency Trend Chart (Smooth curve with gradient)
+                // Restore previous selection, or default to the first row
+                if (currentSelectedIP) {
+                    const targetRow = Array.from(statsBody.children).find(row => row.dataset.ip === currentSelectedIP);
+                    if (targetRow) {
+                        targetRow.click();
+                    } else if (statsBody.firstChild) {
+                        statsBody.firstChild.click(); // Fallback if IP was wiped
+                    }
+                } else if (statsBody.firstChild) {
+                    statsBody.firstChild.click();
+                }
+
+            } else {
+                statsBody.innerHTML = `<tr><td colspan="4" style="text-align:center; opacity:0.5;">No ping diagnostics recorded yet. Run a ping test first.</td></tr>`;
+            }
+        } catch (error) {
+            console.error("Failed to load analytics:", error);
+        }
+    }
+
+    async function renderTrendCharts(ipAddress, colors) {
+        try {
+            const res = await fetch(`${API_BASE_URL}/reports/trend/${ipAddress}`);
+            const result = await res.json();
+
+            if (result.success && result.labels.length > 0) {
+                // Determine Hostname from Tracker
+                let hostname = "UNKNOWN";
+                for (let [mac, device] of deviceTracker.entries()) {
+                    if (device.ip_address === ipAddress && device.hostname !== "Unknown") {
+                        hostname = device.hostname;
+                        break;
+                    }
+                }
+
+                // Update Subtext Label safely
+                const labelEl = document.getElementById('trend-target-label');
+                if (labelEl) labelEl.textContent = `(Target: ${hostname} - ${ipAddress})`;
+
+                // Convert UTC to Local Time
+                const timeLabels = result.labels.map(utcStr => {
+                    const dateObj = new Date(utcStr + 'Z');
+                    return dateObj.toLocaleTimeString([], { hour12: false });
+                });
+
+                // Render Latency Trend Chart
                 const latCtx = document.getElementById('latency-trend-chart').getContext('2d');
-
-                // Create glowing gradient
                 let latGradient = latCtx.createLinearGradient(0, 0, 0, 250);
-                latGradient.addColorStop(0, 'rgba(234, 123, 148, 0.4)'); // var(--color-pink)
-                latGradient.addColorStop(1, 'rgba(234, 123, 148, 0.0)');
+                latGradient.addColorStop(0, colors.bgTop);
+                latGradient.addColorStop(1, colors.bgBottom);
 
                 if (latencyChartInstance) latencyChartInstance.destroy();
                 latencyChartInstance = new Chart(latCtx, {
                     type: 'line',
                     data: {
-                        labels: labels, // X-axis now clearly shows which IP is being averaged
+                        labels: timeLabels,
                         datasets: [{
                             label: 'Avg Latency (ms)',
-                            data: avgLatencies,
-                            borderColor: '#EA7B94',
+                            data: result.latency,
+                            // Apply the split colors
+                            borderColor: colors.almostWhiteLine,
+                            glowColor: colors.vibrantGlow, // Feeds the dynamicGlowPlugin
                             backgroundColor: latGradient,
                             borderWidth: 2,
                             fill: true,
                             tension: 0.4,
-                            pointBackgroundColor: '#08090C',
-                            pointBorderColor: '#EA7B94',
+                            pointBackgroundColor: '#000000ff',
+                            pointBorderColor: colors.lightLine,
                             pointBorderWidth: 2,
                             pointRadius: 4,
                             pointHoverRadius: 6
@@ -1005,31 +1156,26 @@ document.addEventListener('DOMContentLoaded', () => {
                         maintainAspectRatio: false,
                         plugins: { legend: { display: false } },
                         scales: {
-                            y: {
-                                grid: { color: 'rgba(255,255,255,0.05)' },
-                                ticks: { color: '#a7a9b2' },
-                                beginAtZero: true
-                            },
-                            x: {
-                                grid: { display: false },
-                                ticks: { color: '#a7a9b2' }
-                            }
+                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' }, beginAtZero: true },
+                            x: { grid: { display: false }, ticks: { color: '#a7a9b2', maxTicksLimit: 6 } }
                         }
-                    }
+                    },
+                    // Attach the NEW plugin here
+                    plugins: [dynamicGlowPlugin]
                 });
 
-                // 3. Render Packet Loss Chart (Bar Chart)
+                // Render Packet Loss Bar Chart
                 const lossCtx = document.getElementById('packet-loss-chart').getContext('2d');
                 if (packetLossChartInstance) packetLossChartInstance.destroy();
                 packetLossChartInstance = new Chart(lossCtx, {
                     type: 'bar',
                     data: {
-                        labels: labels,
+                        labels: timeLabels,
                         datasets: [{
                             label: 'Packet Loss (%)',
-                            data: packetLosses,
-                            backgroundColor: 'rgba(81, 167, 248, 0.7)', // --color-online
-                            borderColor: '#51A7F8',
+                            data: result.loss,
+                            backgroundColor: colors.bgTop,
+                            borderColor: colors.border,
                             borderWidth: 1,
                             borderRadius: 4
                         }]
@@ -1039,20 +1185,14 @@ document.addEventListener('DOMContentLoaded', () => {
                         maintainAspectRatio: false,
                         plugins: { legend: { display: false } },
                         scales: {
-                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' } },
-                            x: { grid: { display: false }, ticks: { color: '#a7a9b2' } }
+                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' }, beginAtZero: true },
+                            x: { grid: { display: false }, ticks: { color: '#a7a9b2', maxTicksLimit: 6 } }
                         }
                     }
                 });
-
-                // Store data globally for the report generator
-                window.currentStatsData = statsData;
-
-            } else {
-                statsBody.innerHTML = `<tr><td colspan="4" style="text-align:center; opacity:0.5;">No ping diagnostics recorded yet. Run a ping test first.</td></tr>`;
             }
         } catch (error) {
-            console.error("Failed to load analytics:", error);
+            console.error("Failed to render trend charts:", error);
         }
     }
 
