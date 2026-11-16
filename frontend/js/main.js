@@ -239,6 +239,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    function formatChartDateTime(dateObj) {
+        if (!dateObj || isNaN(dateObj.getTime())) return '--';
+        const datePart = dateObj.toLocaleDateString([], { month: 'short', day: '2-digit', year: 'numeric' });
+        const timePart = dateObj.toLocaleTimeString([], { hour12: false });
+        return `${datePart} • ${timePart}`;
+    }
+
     async function updateNetworkPerformanceChart() {
 
         if (typeof DESIGN_MODE !== 'undefined' && DESIGN_MODE) return;
@@ -256,6 +263,7 @@ document.addEventListener('DOMContentLoaded', () => {
         perfGradient.addColorStop(1, 'rgba(234, 123, 148, 0.0)');
 
         let initialLabels = [];
+        let initialFullDates = [];
         let initialData = [];
 
         try {
@@ -263,10 +271,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const result = await response.json();
 
             if (result.success && result.data.length > 0) {
-                // Parse DB history (if any) to local time
                 initialLabels = result.labels.map(utcStr => {
-                    const dateObj = new Date(utcStr + 'Z');
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
                     return dateObj.toLocaleTimeString([], { hour12: false });
+                });
+                initialFullDates = result.labels.map(utcStr => {
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
+                    return formatChartDateTime(dateObj);
                 });
                 initialData = result.data;
             }
@@ -304,9 +315,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 plugins: {
                     legend: { display: false },
                     tooltip: {
-                        backgroundColor: 'rgba(25, 27, 33, 0.9)',
-                        titleFont: { family: 'Space Mono', size: 12 },
-                        bodyFont: { family: 'Unbounded', size: 14 }
+                        backgroundColor: 'rgba(25, 27, 33, 0.94)',
+                        titleFont: { family: 'Space Mono', size: 11 },
+                        bodyFont: { family: 'Unbounded', size: 14 },
+                        callbacks: {
+                            title: (items) => {
+                                const idx = items[0]?.dataIndex ?? 0;
+                                return overviewPerformanceInstance?.fullDateLabels?.[idx] || items[0]?.label || '';
+                            }
+                        }
                     }
                 },
                 scales: {
@@ -327,34 +344,44 @@ document.addEventListener('DOMContentLoaded', () => {
             },
             plugins: [neonGlowPlugin]
         });
+
+        overviewPerformanceInstance.fullDateLabels = initialFullDates;
     }
 
     // Phase 10: Push Live Data to Chart directly from Frontend state
     function pushLiveNetworkPerformanceData(deviceCount) {
         if (!overviewPerformanceInstance) return;
 
-        // Generate the exact current local time
-        const nowString = new Date().toLocaleTimeString([], { hour12: false });
+        const nowObj = new Date();
+        const nowString = nowObj.toLocaleTimeString([], { hour12: false });
+        const fullDateStr = formatChartDateTime(nowObj);
 
-        // Push the new data point to the end of the arrays
         overviewPerformanceInstance.data.labels.push(nowString);
+        overviewPerformanceInstance.fullDateLabels = overviewPerformanceInstance.fullDateLabels || [];
+        overviewPerformanceInstance.fullDateLabels.push(fullDateStr);
         overviewPerformanceInstance.data.datasets[0].data.push(deviceCount);
 
-        // If we have more than 10 points, shift the oldest one off the front
         if (overviewPerformanceInstance.data.labels.length > 10) {
             overviewPerformanceInstance.data.labels.shift();
+            overviewPerformanceInstance.fullDateLabels.shift();
             overviewPerformanceInstance.data.datasets[0].data.shift();
         }
 
-        // Update smoothly without the vertical bounce
         overviewPerformanceInstance.update('none');
     }
 
     // Keyed Node DOM Reconciliation Helper (Fixes innerHTML thrashing)
+    function getDeviceShapeClass(deviceType) {
+        if (deviceType === 'randomized') return 'pyramid-randomized';
+        if (deviceType === 'laptop') return 'circle-laptop';
+        if (deviceType === 'iot') return 'circle-iot';
+        if (deviceType === 'other') return 'circle-other';
+        return 'circle-mobile';
+    }
+
     function updateDeviceTable(tbodyElement, devices) {
         if (!tbodyElement) return;
 
-        // Clear out any "No network scanned yet" or loading rows if real data is present
         if (devices.length > 0 && tbodyElement.querySelector('td[colspan]')) {
             tbodyElement.innerHTML = '';
         }
@@ -367,14 +394,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const targetMacs = new Set(devices.map(d => d.mac_address));
 
-        // 1. Remove rows no longer present in target dataset
         existingRows.forEach((row, mac) => {
-            if (!targetMacs.has(mac)) {
-                row.remove();
-            }
+            if (!targetMacs.has(mac)) row.remove();
         });
 
-        // 2. Update existing rows or append new ones in exact array order
         devices.forEach((device, index) => {
             const timeString = device.firstSeen.toLocaleTimeString([], { hour12: false });
             let badgeClass = 'badge-online';
@@ -388,12 +411,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 displayStatus = 'Reachable';
             }
 
+            const shapeClass = getDeviceShapeClass(device.device_type);
+            const trustHTML = device.is_trusted ? `<span class="trust-pill">TRUSTED</span>` : '';
+            const nameCellHTML = `<span class="device-name-cell"><span class="legend-shape ${shapeClass}" title="${(device.device_type || 'mobile').toUpperCase()}"></span><span>${device.hostname}</span>${trustHTML}</span>`;
+
             let row = existingRows.get(device.mac_address);
 
             if (row) {
-                // Granular cell updating (only mutate changed cells to avoid thrashing)
                 const cells = row.children;
-                if (cells[0].textContent !== device.hostname) cells[0].textContent = device.hostname;
+                if (cells[0].innerHTML !== nameCellHTML) cells[0].innerHTML = nameCellHTML;
                 if (cells[1].textContent !== device.ip_address) cells[1].textContent = device.ip_address;
                 if (cells[2].textContent !== device.mac_address) cells[2].textContent = device.mac_address;
                 if (cells[3].textContent !== timeString) cells[3].textContent = timeString;
@@ -405,24 +431,29 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (badge.textContent !== displayStatus) badge.textContent = displayStatus;
                 }
 
-                // Ensure row position matches array order
                 if (tbodyElement.children[index] !== row) {
                     tbodyElement.insertBefore(row, tbodyElement.children[index] || null);
                 }
             } else {
-                // Construct new keyed row
                 row = document.createElement('tr');
                 row.setAttribute('data-mac', device.mac_address);
                 row.innerHTML = `
-                    <td>${device.hostname}</td>
+                    <td>${nameCellHTML}</td>
                     <td class="font-mono">${device.ip_address}</td>
                     <td class="font-mono">${device.mac_address}</td>
                     <td class="font-mono" style="opacity: 0.7;">${timeString}</td>
                     <td><span class="badge ${badgeClass}">${displayStatus}</span></td>
+                    <td style="text-align: right;">
+                        <button type="button" class="map-hud-edit-btn verify-device-btn" data-mac="${device.mac_address}" title="Label & Verify Hardware">
+                            <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
+                        </button>
+                    </td>
                 `;
+                row.querySelector('.verify-device-btn').addEventListener('click', () => openVerifyModal(device.mac_address));
                 tbodyElement.insertBefore(row, tbodyElement.children[index] || null);
             }
         });
+        lucide.createIcons();
     }
 
     function renderDevices() {
@@ -534,18 +565,28 @@ document.addEventListener('DOMContentLoaded', () => {
     let isCurrentlyScanning = false;
 
     function setScanButtonState(state, seconds = 0) {
-        if (!scanBtn) return;
+        const mapScanTitle = document.getElementById('map-scan-title');
+        const mapScanSub = document.getElementById('map-scan-sub');
+
         if (state === 'scanning') {
             scanBtn.disabled = true;
             scanBtn.innerHTML = `<i data-lucide="loader"></i> Scanning (${seconds}s)`;
+            if (mapScanTitle) mapScanTitle.textContent = 'Scanning Network Topology...';
+            if (mapScanSub) mapScanSub.textContent = `Discovering local gateway & nodes (${seconds}s elapsed)`;
         } else if (state === 'resting') {
             scanBtn.disabled = false;
             scanBtn.innerHTML = `<i data-lucide="clock"></i> Next scan in ${seconds}s`;
+            if (deviceTracker.size === 0 && mapScanSub) {
+                mapScanSub.textContent = `Next automatic sweep in ${seconds}s`;
+            }
         } else if (state === 'manual') {
             scanBtn.disabled = false;
             scanBtn.innerHTML = `<i data-lucide="refresh-cw"></i> Scan Network`;
+            if (deviceTracker.size === 0 && mapScanTitle && mapScanSub) {
+                mapScanTitle.textContent = 'No Topology Data Yet';
+                mapScanSub.textContent = 'Click "Scan Network" on Overview to map devices';
+            }
         }
-        lucide.createIcons();
     }
 
     async function fetchAndSyncNetworkState(triggerNewScan = false) {
@@ -585,6 +626,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else {
                     const existing = deviceTracker.get(device.mac_address);
                     existing.ip_address = device.ip_address;
+                    existing.hostname = device.hostname;
+                    existing.raw_hostname = device.raw_hostname || existing.raw_hostname;
+                    existing.custom_name = device.custom_name;
+                    existing.device_type = device.device_type || existing.device_type;
+                    existing.vendor = device.vendor || existing.vendor;
+                    existing.is_randomized = device.is_randomized;
+                    existing.is_trusted = device.is_trusted;
                     if (existing.status !== 'unreachable') existing.status = device.status;
                 }
             });
@@ -1117,10 +1165,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 const labelEl = document.getElementById('trend-target-label');
                 if (labelEl) labelEl.textContent = `(Target: ${hostname} - ${ipAddress})`;
 
-                // Convert UTC to Local Time
+                // Convert UTC to Local Time & Full Date+Time for hover tooltips
                 const timeLabels = result.labels.map(utcStr => {
-                    const dateObj = new Date(utcStr + 'Z');
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
                     return dateObj.toLocaleTimeString([], { hour12: false });
+                });
+                const fullDateLabels = result.labels.map(utcStr => {
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
+                    return formatChartDateTime(dateObj);
                 });
 
                 // Render Latency Trend Chart
@@ -1154,7 +1206,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { display: false } },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: 'rgba(25, 27, 33, 0.94)',
+                                titleFont: { family: 'Space Mono', size: 11 },
+                                callbacks: {
+                                    title: (items) => fullDateLabels[items[0]?.dataIndex ?? 0] || items[0]?.label || ''
+                                }
+                            }
+                        },
                         scales: {
                             y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' }, beginAtZero: true },
                             x: { grid: { display: false }, ticks: { color: '#a7a9b2', maxTicksLimit: 6 } }
@@ -1183,7 +1244,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { display: false } },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: 'rgba(25, 27, 33, 0.94)',
+                                titleFont: { family: 'Space Mono', size: 11 },
+                                callbacks: {
+                                    title: (items) => fullDateLabels[items[0]?.dataIndex ?? 0] || items[0]?.label || ''
+                                }
+                            }
+                        },
                         scales: {
                             y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' }, beginAtZero: true },
                             x: { grid: { display: false }, ticks: { color: '#a7a9b2', maxTicksLimit: 6 } }
@@ -1316,6 +1386,87 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
+
+    // ==========================================
+    // Hardware Alias & Trust Verification Modal
+    // ==========================================
+    const verifyModal = document.getElementById('device-verify-modal');
+    const verifyMeta = document.getElementById('verify-modal-meta');
+    const verifyNameInput = document.getElementById('verify-custom-name');
+    const verifyTypeSelect = document.getElementById('verify-device-type');
+    const verifyTrustedCheck = document.getElementById('verify-is-trusted');
+    const saveVerifyBtn = document.getElementById('save-verify-btn');
+    let activeVerifyMac = null;
+
+    function openVerifyModal(macAddress) {
+        const device = deviceTracker.get(macAddress);
+        if (!device || !verifyModal) return;
+
+        activeVerifyMac = macAddress;
+        verifyMeta.textContent = `IP: ${device.ip_address} | MAC: ${device.mac_address} | Vendor: ${device.vendor || 'Unknown'}`;
+        verifyNameInput.value = device.custom_name || (device.hostname !== 'Unknown' ? device.hostname : '');
+        verifyTypeSelect.value = 'auto';
+        verifyTrustedCheck.checked = Boolean(device.is_trusted);
+        verifyModal.style.display = 'flex';
+    }
+
+    document.getElementById('edit-router-btn')?.addEventListener('click', () => {
+        const gateway = Array.from(deviceTracker.values()).find(d => d.ip_address.endsWith('.1'));
+        if (gateway) openVerifyModal(gateway.mac_address);
+    });
+
+    document.getElementById('close-verify-modal')?.addEventListener('click', () => {
+        if (verifyModal) verifyModal.style.display = 'none';
+    });
+    document.getElementById('cancel-verify-btn')?.addEventListener('click', () => {
+        if (verifyModal) verifyModal.style.display = 'none';
+    });
+
+    saveVerifyBtn?.addEventListener('click', async () => {
+        if (!activeVerifyMac) return;
+        const device = deviceTracker.get(activeVerifyMac);
+        if (!device) return;
+
+        const customName = verifyNameInput.value.trim();
+        const deviceType = verifyTypeSelect.value;
+        const isTrusted = verifyTrustedCheck.checked;
+
+        saveVerifyBtn.disabled = true;
+        saveVerifyBtn.textContent = 'Saving...';
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/devices/registry`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mac_address: activeVerifyMac,
+                    custom_name: customName,
+                    device_type: deviceType,
+                    is_trusted: isTrusted,
+                    raw_hostname: device.raw_hostname || device.hostname
+                })
+            });
+            const result = await res.json();
+            if (result.success) {
+                device.custom_name = customName || null;
+                device.hostname = customName || device.raw_hostname || 'Unknown';
+                if (deviceType !== 'auto') device.device_type = deviceType;
+                device.is_trusted = isTrusted;
+
+                renderDevices();
+                drawNetworkMap();
+                if (document.getElementById('security')?.classList.contains('active')) {
+                    fetchSecurityAlerts();
+                }
+                verifyModal.style.display = 'none';
+            }
+        } catch (err) {
+            console.error('Failed to save device verification:', err);
+        } finally {
+            saveVerifyBtn.disabled = false;
+            saveVerifyBtn.textContent = 'Save & Verify';
+        }
+    });
 
     // Override the old hardcoded 15-second load interval we placed earlier
     // (You can delete the old setInterval block inside window.addEventListener('load') if you want, 

@@ -121,12 +121,20 @@ class Topology3D {
         return group;
     }
 
-    createClientNode(status) {
+    createClientNode(status, deviceType = 'mobile') {
         const group = new THREE.Group();
-        const size = 10;
-        const geometry = new THREE.BoxGeometry(size, size, size);
+        const isOnline = (status === 'reachable' || status === 'online');
+        const isRandomized = (deviceType === 'randomized');
 
-        // Custom Shader to mimic the Figma blue radial gradient per facet
+        // 4-sided Pyramid for Randomized MACs; Isometric Cube for identified devices
+        const geometry = isRandomized
+            ? new THREE.ConeGeometry(7.5, 11, 4)
+            : new THREE.BoxGeometry(10, 10, 10);
+
+        if (isRandomized) {
+            geometry.rotateY(Math.PI / 4); // Align pyramid base edges with isometric grid
+        }
+
         const vertexShader = `
             varying vec2 vUv;
             void main() {
@@ -134,25 +142,71 @@ class Topology3D {
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
             }
         `;
+
         const fragmentShader = `
             varying vec2 vUv;
             uniform vec3 colorCenter;
+            uniform vec3 colorCenterAlt;
             uniform vec3 colorEdge;
+            uniform int mode;
+
             void main() {
-                float dist = distance(vUv, vec2(0.5));
-                vec3 finalColor = mix(colorCenter, colorEdge, smoothstep(0.0, 0.8, dist));
-                gl_FragColor = vec4(finalColor, 1.0);
+                if (mode == 2) {
+                    // Randomized MAC Pyramid: Light Green (#ADD247) + Aqua (#22E69B) core, White edges
+                    float sideEdge = abs(fract(vUv.x * 4.0) - 0.5) * 2.0;
+                    float bottomEdge = 1.0 - smoothstep(0.0, 0.22, vUv.y);
+                    float topApex = smoothstep(0.76, 1.0, vUv.y);
+                    float edgeFactor = clamp(max(smoothstep(0.62, 0.98, sideEdge), max(bottomEdge, topApex)), 0.0, 1.0);
+                    vec3 bodyGrad = mix(colorCenter, colorCenterAlt, clamp(vUv.y * 0.75 + sideEdge * 0.25, 0.0, 1.0));
+                    gl_FragColor = vec4(mix(bodyGrad, colorEdge, edgeFactor), 1.0);
+                } else if (mode == 1) {
+                    // Other Devices Cube: Yellow (#F8E751) + Hot Pink (#E60393) core, Light Blue edges
+                    float diag = clamp((vUv.x + vUv.y) * 0.5, 0.0, 1.0);
+                    vec3 rainbowCore = mix(colorCenter, colorCenterAlt, diag);
+                    float dist = distance(vUv, vec2(0.5));
+                    gl_FragColor = vec4(mix(rainbowCore, colorEdge, smoothstep(0.18, 0.72, dist)), 1.0);
+                } else {
+                    // Standard Single-Hue Radial Gradient Cube
+                    float dist = distance(vUv, vec2(0.5));
+                    vec3 finalColor = mix(colorCenter, colorEdge, smoothstep(0.0, 0.8, dist));
+                    gl_FragColor = vec4(finalColor, 1.0);
+                }
             }
         `;
 
-        const isOnline = (status === 'reachable' || status === 'online');
-        const cCenter = isOnline ? new THREE.Color(0x51A7F8) : new THREE.Color(0x91636d);
-        const cEdge = isOnline ? new THREE.Color(0xC3E2FF) : new THREE.Color(0x4a3237);
+        let cCenter = new THREE.Color(0x51A7F8);
+        let cCenterAlt = new THREE.Color(0x51A7F8);
+        let cEdge = new THREE.Color(0xC3E2FF);
+        let mode = 0;
+
+        if (!isOnline) {
+            cCenter = new THREE.Color(0x91636d);
+            cCenterAlt = new THREE.Color(0x91636d);
+            cEdge = new THREE.Color(0x4a3237);
+        } else if (deviceType === 'laptop') {
+            cCenter = new THREE.Color(0xF27115);
+            cEdge = new THREE.Color(0xFFB37E);
+        } else if (deviceType === 'iot') {
+            cCenter = new THREE.Color(0xA203E6);
+            cEdge = new THREE.Color(0xDF9EFF);
+        } else if (deviceType === 'other') {
+            cCenter = new THREE.Color(0xF8E751);
+            cCenterAlt = new THREE.Color(0xE60393);
+            cEdge = new THREE.Color(0xC3E2FF);
+            mode = 1;
+        } else if (isRandomized) {
+            cCenter = new THREE.Color(0xADD247);
+            cCenterAlt = new THREE.Color(0x22E69B);
+            cEdge = new THREE.Color(0xFFFFFF);
+            mode = 2;
+        }
 
         const material = new THREE.ShaderMaterial({
             uniforms: {
                 colorCenter: { value: cCenter },
-                colorEdge: { value: cEdge }
+                colorCenterAlt: { value: cCenterAlt },
+                colorEdge: { value: cEdge },
+                mode: { value: mode }
             },
             vertexShader: vertexShader,
             fragmentShader: fragmentShader
@@ -160,12 +214,12 @@ class Topology3D {
 
         const mesh = new THREE.Mesh(geometry, material);
 
-        // White frame outline
+        // Crisp white wireframe edge outline
         const edges = new THREE.EdgesGeometry(geometry);
-        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: isRandomized ? 0.95 : 0.8 });
         const outline = new THREE.LineSegments(edges, lineMat);
 
-        // White outer glow (Sprite)
+        // Outer glow sprite
         const glowCanvas = document.createElement('canvas');
         glowCanvas.width = 128; glowCanvas.height = 128;
         const ctx = glowCanvas.getContext('2d');
@@ -195,6 +249,9 @@ class Topology3D {
         this.links = [];
 
         if (!devices || devices.length === 0) return;
+
+        const scanOverlay = document.getElementById('map-scan-overlay');
+        if (scanOverlay) scanOverlay.style.display = 'none';
 
         // Separate Gateway from Clients
         let gatewayData = devices.find(d => d.ip_address.endsWith('.1'));
@@ -226,6 +283,22 @@ class Topology3D {
 
         // ADD THIS LINE: Store the height for the animation loop
         this.gatewayBaseY = layoutConfig.gatewayHeight;
+        this.gatewayData = gatewayData;
+
+        // Update Top-Left HUD Banner & Pinned Router Label
+        const routerNameEl = document.getElementById('map-router-name');
+        const routerIpEl = document.getElementById('map-router-ip');
+        const pinTitleEl = document.getElementById('router-pin-title');
+        const pinMarkerEl = document.getElementById('router-pin-marker');
+
+        const routerLabel = (gatewayData.hostname && gatewayData.hostname !== 'Unknown')
+            ? gatewayData.hostname
+            : `Gateway (${gatewayData.ip_address})`;
+
+        if (routerNameEl) routerNameEl.textContent = routerLabel;
+        if (routerIpEl) routerIpEl.textContent = `[${gatewayData.ip_address}]`;
+        if (pinTitleEl) pinTitleEl.textContent = `${routerLabel} • ${gatewayData.ip_address}`;
+        if (pinMarkerEl) pinMarkerEl.style.display = 'flex';
 
         this.nodes.push({
             mesh: gatewayMesh,
@@ -254,7 +327,7 @@ class Topology3D {
                 const z = (row * spacing) - offset;
                 const y = layoutConfig.clientHeight; // Lower plane
 
-                const clientGroup = this.createClientNode(client.status);
+                const clientGroup = this.createClientNode(client.status, client.device_type);
                 clientGroup.position.set(x, y, z);
 
                 // Entry animation
@@ -318,32 +391,21 @@ class Topology3D {
         const intersects = this.raycaster.intersectObjects(hitTargets, false);
 
         if (intersects.length > 0) {
-            this.container.style.cursor = 'crosshair';
-
             const hitMesh = intersects[0].object;
             const node = this.nodes.find(n => n.mesh.children[0] === hitMesh);
 
-            if (node && node !== this.hoveredNode) {
-                if (this.hoveredNode) this.resetNodeScale(this.hoveredNode);
-
-                this.hoveredNode = node;
-                this.showTooltip(event, node);
-
-                new TWEEN.Tween(node.mesh.scale)
-                    .to({ x: 1.15, y: 1.15, z: 1.15 }, 200)
-                    .easing(TWEEN.Easing.Quadratic.Out)
-                    .start();
-            } else if (node) {
-                this.updateTooltipPosition(event);
+            // Gateway uses a permanent pin marker instead of hover state
+            if (node && node.isGateway) {
+                this.container.style.cursor = 'default';
+                this.hideTooltip();
+                if (this.hoveredNode) {
+                    this.resetNodeScale(this.hoveredNode);
+                    this.hoveredNode = null;
+                }
+                return;
             }
-        } else {
-            this.container.style.cursor = 'default';
-            this.hideTooltip();
 
-            if (this.hoveredNode) {
-                this.resetNodeScale(this.hoveredNode);
-                this.hoveredNode = null;
-            }
+            this.container.style.cursor = 'crosshair';
         }
     }
 
@@ -366,12 +428,19 @@ class Topology3D {
     }
 
     showTooltip(event, node) {
-        // Apply the neon glow classes we added in CSS based on node type
-        const glowClass = node.isGateway ? 'glow-pink' : 'glow-blue';
+        const typeLabels = {
+            mobile: 'PHONE / TABLET',
+            laptop: 'LAPTOP / PC',
+            iot: 'IOT / SMART',
+            other: 'OTHER DEVICE',
+            randomized: 'RANDOMIZED MAC'
+        };
+        const typeText = typeLabels[node.data.device_type] || 'CLIENT NODE';
 
         this.tooltip.innerHTML = `
-            <div class="tooltip-header ${glowClass}">${node.data.hostname}</div>
+            <div class="tooltip-header glow-blue">${node.data.hostname}</div>
             <div style="margin-top: 8px; opacity: 0.9; line-height: 1.6;">
+                Type: ${typeText}<br>
                 IP: ${node.data.ip_address}<br>
                 MAC: ${node.data.mac_address || 'N/A'}<br>
                 Status: ${node.data.status.toUpperCase()}
@@ -464,13 +533,22 @@ class Topology3D {
 
         this.animationFrameId = requestAnimationFrame(this.animate.bind(this));
 
-        TWEEN.update(); // Update animations
+        TWEEN.update();
 
-        // Gentle floating effect for the gateway (NOW USES DYNAMIC HEIGHT)
         if (this.nodes.length > 0 && this.nodes[0].isGateway && this.gatewayBaseY) {
             const time = Date.now() * 0.001;
-            // Uses your layoutConfig height and adds a 2px bounce
             this.nodes[0].mesh.position.y = this.gatewayBaseY + Math.sin(time * 2) * 2;
+
+            // Project 3D Router top-center to 2D pixel coords for the pinned label
+            const pinMarker = document.getElementById('router-pin-marker');
+            if (pinMarker && this.canvas.clientWidth > 0) {
+                const anchor = new THREE.Vector3(0, this.nodes[0].mesh.position.y + 7, 0);
+                anchor.project(this.camera);
+                const screenX = (anchor.x * 0.5 + 0.5) * this.canvas.clientWidth;
+                const screenY = (-anchor.y * 0.5 + 0.5) * this.canvas.clientHeight;
+                pinMarker.style.left = `${screenX}px`;
+                pinMarker.style.top = `${screenY}px`;
+            }
         }
 
         this.renderer.render(this.scene, this.camera);
