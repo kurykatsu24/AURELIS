@@ -123,7 +123,7 @@
                         <p class="page-description">Monitor your local network, connected devices, and overall network
                             performance.</p>
                     </div>
-                    <button id="scan-network-btn" class="btn-glass">
+                    <button id="scan-network-btn" class="btn-glass btn-glass-accent">
                         <i data-lucide="refresh-cw" id="scan-icon" style="width: 14px; height: 14px;"></i> Scan Network
                     </button>
                 </header>
@@ -395,19 +395,18 @@
             <section id="history" class="page-section">
                 <header class="page-header">
                     <div>
-                        <h2 class="page-title">Network History</h2>
-                        <p class="page-description">Records of previous scans and network topology changes.</p>
+                        <h1>Network History</h1>
+                        <p class="subtitle">Records of previous scans and network topology changes.</p>
                     </div>
-                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                        <div class="badge-demo"
-                            style="display: flex; align-items: center; gap: 6px; background: rgba(0, 255, 128, 0.1); color: #00ff80; border: 1px solid rgba(0, 255, 128, 0.3);">
-                            <span class="status-dot online" style="width: 8px; height: 8px;"></span> Live Audit Stream
-                            Active
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: nowrap;">
+                        <div class="audit-stream-status" aria-label="Live Audit Stream Active">
+                            <span class="audit-pulse-dot"></span>
+                            <span>LIVE AUDIT STREAM</span>
                         </div>
-                        <button id="export-csv-btn" class="btn-glass btn-glass-accent">
+                        <button id="export-csv-btn" class="btn-glass" style="white-space: nowrap;">
                             <i data-lucide="download" style="width: 14px; height: 14px;"></i> Export CSV
                         </button>
-                        <button id="clear-history-btn" class="btn-glass btn-glass-danger">
+                        <button id="clear-history-btn" class="btn-glass btn-glass-warning" style="white-space: nowrap;">
                             <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i> Clear History
                         </button>
                     </div>
@@ -600,8 +599,8 @@
                                     database history, ping diagnostics, and local browser preferences. This cannot be
                                     undone.</span>
                             </div>
-                            <button id="factory-reset-btn" class="btn-glass btn-glass-danger">
-                                Execute Reset
+                            <button id="factory-reset-btn" class="btn-glass btn-glass-critical">
+                                <i data-lucide="rotate-ccw" style="width: 14px; height: 14px;"></i> Execute Reset
                             </button>
                         </div>
                     </div>

@@ -875,6 +875,48 @@ h5 {
     transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 }
 
+/* Non-interactive Live Audit Stream Status (replaces green button-like pill) */
+.audit-stream-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: rgba(81, 167, 248, 0.06);
+    border: 1px dashed rgba(81, 167, 248, 0.28);
+    color: var(--color-online);
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.6px;
+    pointer-events: none;
+    user-select: none;
+    cursor: default;
+    white-space: nowrap;
+}
+
+.audit-pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: var(--color-online);
+    box-shadow: 0 0 8px var(--color-online);
+    animation: auditPulse 2s infinite ease-in-out;
+}
+
+@keyframes auditPulse {
+
+    0%,
+    100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+
+    50% {
+        opacity: 0.45;
+        transform: scale(0.85);
+    }
+}
+
 .btn-glass:hover:not(:disabled) {
     transform: translateY(-1px);
     background: rgba(255, 255, 255, 0.12);
@@ -898,16 +940,34 @@ h5 {
     box-shadow: 0px 2px 20px rgba(234, 123, 148, 0.52);
 }
 
-.btn-glass-danger {
-    border-color: rgba(255, 85, 85, 0.6);
-    color: #ff8080;
-    box-shadow: 0px 1.6px 15px rgba(255, 60, 60, 0.25);
+/* Clear History: Warm Sunset Amber Glass (distinct from Factory Reset) */
+.btn-glass-warning {
+    color: #FFB347;
+    background: rgba(242, 113, 21, 0.12);
+    border: 1px solid rgba(242, 113, 21, 0.38);
+    box-shadow: inset 0 1px 0 rgba(255, 179, 71, 0.2);
 }
 
-.btn-glass-danger:hover:not(:disabled) {
-    border-color: #ff5555;
-    background: rgba(255, 60, 60, 0.15);
-    box-shadow: 0px 2px 18px rgba(255, 60, 60, 0.45);
+.btn-glass-warning:hover:not(:disabled) {
+    color: #FFD18C;
+    background: rgba(242, 113, 21, 0.22);
+    border-color: rgba(255, 179, 71, 0.65);
+    box-shadow: 0 0 16px rgba(242, 113, 21, 0.25), inset 0 1px 0 rgba(255, 209, 140, 0.3);
+}
+
+/* Execute Reset: Deep Crimson-Magenta Glass (high-severity factory wipe) */
+.btn-glass-critical {
+    color: #FF6B8B;
+    background: linear-gradient(135deg, rgba(225, 29, 72, 0.22), rgba(159, 18, 57, 0.16));
+    border: 1px solid rgba(255, 77, 109, 0.5);
+    box-shadow: 0 0 14px rgba(225, 29, 72, 0.18), inset 0 1px 0 rgba(255, 133, 161, 0.25);
+}
+
+.btn-glass-critical:hover:not(:disabled) {
+    color: #FFE4EA;
+    background: linear-gradient(135deg, rgba(225, 29, 72, 0.38), rgba(159, 18, 57, 0.28));
+    border-color: rgba(255, 107, 139, 0.85);
+    box-shadow: 0 0 22px rgba(225, 29, 72, 0.38), inset 0 1px 0 rgba(255, 179, 198, 0.4);
 }
 
 [data-theme="light"] .btn-glass {
@@ -1151,4 +1211,21 @@ h5 {
     justify-content: space-between;
     align-items: center;
     margin-bottom: 8px;
+}
+
+/* Cohesive Diagnostic Results Card Typography */
+#ping-results-panel .metric-card {
+    padding: 16px 18px;
+}
+
+#ping-results-panel .metric-value {
+    font-size: 20px;
+    letter-spacing: 0.4px;
+    line-height: 1.3;
+    word-break: break-word;
+}
+
+#ping-results-panel #res-status {
+    font-size: 17px;
+    color: var(--color-online);
 }

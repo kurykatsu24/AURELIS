@@ -18,14 +18,38 @@ from backend.database.db import get_device_registry_map, upsert_device_registry
 # Concurrency limit for ping sweeps. Easily adjustable if network bandwidth allows.
 MAX_CONCURRENT_PINGS = 16
 
+def get_default_gateway_ip():
+    """Extracts the exact OS default gateway IPv4 address from the routing table."""
+    sys_platform = platform.system().lower()
+    try:
+        if sys_platform == "windows":
+            res = subprocess.run(["route", "print", "0.0.0.0"], capture_output=True, text=True, timeout=3)
+            for line in res.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
+                    if re.match(r"^\d+\.\d+\.\d+\.\d+$", parts[2]):
+                        return parts[2]
+        elif sys_platform == "darwin":
+            res = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=3)
+            match = re.search(r"gateway:\s*(\d+\.\d+\.\d+\.\d+)", res.stdout)
+            if match:
+                return match.group(1)
+        else:
+            res = subprocess.run(["ip", "route", "show", "default"], capture_output=True, text=True, timeout=3)
+            match = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", res.stdout)
+            if match:
+                return match.group(1)
+    except Exception:
+        pass
+    return None
+
+
 def get_local_network_info():
     """
-    Detects the active local IP address and estimates the local network CIDR.
-    Returns a dictionary with local network details.
+    Detects the active local IP address, default gateway IP, and local network CIDR.
     """
     local_ip = "127.0.0.1"
     try:
-        # Using a context manager ensures the socket is cleanly closed immediately after use
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
             local_ip = s.getsockname()[0]
@@ -35,16 +59,20 @@ def get_local_network_info():
         except Exception:
             pass
 
-    # Known Limitation: Assumes a standard /24 local home/office network.
     try:
         interface_ip = ipaddress.ip_interface(f"{local_ip}/24")
         network_cidr = str(interface_ip.network)
     except Exception:
         network_cidr = "192.168.1.0/24"
 
+    gateway_ip = get_default_gateway_ip()
+    if not gateway_ip and network_cidr != "192.168.1.0/24":
+        gateway_ip = network_cidr.split('/')[0].rsplit('.', 1)[0] + '.1'
+
     return {
         "local_ip": local_ip,
-        "network_cidr": network_cidr
+        "network_cidr": network_cidr,
+        "gateway_ip": gateway_ip
     }
 
 def get_arp_table():

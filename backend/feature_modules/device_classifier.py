@@ -21,6 +21,7 @@ OUI_CATEGORIES = {
     "a4:50:46": ("Xiaomi", "mobile"), "e4:46:da": ("Xiaomi", "mobile"),
     "18:f0:e4": ("Xiaomi", "mobile"), "c4:0b:cb": ("Xiaomi", "mobile"),
     "1c:77:f6": ("Oppo", "mobile"), "8c:0e:e3": ("Oppo", "mobile"),
+    "1c:8b:ef": ("Xiaomi", "mobile"),
     "00:e0:fc": ("Huawei", "mobile"), "48:46:fb": ("Huawei", "mobile"),
 
     # Laptops & Workstations ("laptop")
@@ -63,10 +64,10 @@ OUI_CATEGORIES = {
 }
 
 KEYWORD_RULES = [
-    ("laptop", ["thinkpad", "macbook", "laptop", "desktop", "workstation", "pc", "ubuntu", "fedora", "dell", "lenovo", "asus", "acer", "msi", "surface"]),
-    ("iot", ["esp", "tuya", "smart", "bulb", "plug", "cam", "sensor", "echo", "alexa", "nest", "hue", "sonos", "roku", "bravia", "webos", "tizen", "tv", "raspberry", "arduino"]),
+    ("laptop", ["thinkpad", "macbook", "laptop", "desktop", "workstation", "pc", "ubuntu", "fedora", "dell", "lenovo", "asus", "acer", "msi", "surface", "hp", "matebook", "rog"]),
+    ("mobile", ["iphone", "ipad", "android", "redmi", "xiaomi", "poco", "vivo", "oppo", "realme", "infinix", "tecno", "itel", "galaxy", "samsung", "pixel", "oneplus", "huawei", "honor", "nokia", "moto", "phone", "tab"]),
+    ("iot", ["esp", "tuya", "smart-tv", "smarttv", "smart-plug", "smart-bulb", "bulb", "plug", "cam", "sensor", "echo", "alexa", "nest", "hue", "sonos", "roku", "bravia", "webos", "tizen", "tv", "raspberry", "arduino", "tapo"]),
     ("other", ["printer", "canon", "epson", "brother", "laserjet", "deskjet", "ps4", "ps5", "playstation", "xbox", "nintendo", "switch", "console"]),
-    ("mobile", ["iphone", "ipad", "android", "redmi", "xiaomi", "poco", "vivo", "oppo", "realme", "galaxy", "samsung", "pixel", "oneplus", "huawei", "phone", "tab"]),
 ]
 
 

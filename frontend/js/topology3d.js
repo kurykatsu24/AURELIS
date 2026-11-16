@@ -253,14 +253,21 @@ class Topology3D {
         const scanOverlay = document.getElementById('map-scan-overlay');
         if (scanOverlay) scanOverlay.style.display = 'none';
 
-        // Separate Gateway from Clients
-        let gatewayData = devices.find(d => d.ip_address.endsWith('.1'));
-        let clientsData = devices.filter(d => !d.ip_address.endsWith('.1'));
+        // Separate Gateway from Clients (uses exact OS default gateway for routers & hotspots)
+        let gatewayData = window.findGatewayDevice
+            ? window.findGatewayDevice(devices)
+            : devices.find(d => d.ip_address.endsWith('.1'));
+        let clientsData = gatewayData
+            ? devices.filter(d => d.mac_address !== gatewayData.mac_address)
+            : [...devices];
 
         if (!gatewayData) {
-            gatewayData = { ip_address: 'Gateway', hostname: 'Router', status: 'reachable', mac_address: 'N/A' };
-        } else {
-            clientsData = clientsData.filter(c => c.mac_address !== gatewayData.mac_address);
+            gatewayData = {
+                ip_address: window.aurelisGatewayIp || 'Gateway',
+                hostname: 'Router',
+                status: 'reachable',
+                mac_address: 'N/A'
+            };
         }
 
         // ==========================================
@@ -376,7 +383,6 @@ class Topology3D {
     onMouseMove(event) {
         if (!this.isRunning) return;
 
-        // FIXED Coordinate Calculation for Raycaster
         const rect = this.canvas.getBoundingClientRect();
         this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
         this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
@@ -385,7 +391,7 @@ class Topology3D {
 
         const hitTargets = [];
         this.nodes.forEach(n => {
-            hitTargets.push(n.mesh.children[0]); // Only target the inner Mesh, not the outline or sprite
+            hitTargets.push(n.mesh.children[0]);
         });
 
         const intersects = this.raycaster.intersectObjects(hitTargets, false);
@@ -394,7 +400,7 @@ class Topology3D {
             const hitMesh = intersects[0].object;
             const node = this.nodes.find(n => n.mesh.children[0] === hitMesh);
 
-            // Gateway uses a permanent pin marker instead of hover state
+            // Gateway uses the permanent pin marker instead of hover state
             if (node && node.isGateway) {
                 this.container.style.cursor = 'default';
                 this.hideTooltip();
@@ -406,6 +412,28 @@ class Topology3D {
             }
 
             this.container.style.cursor = 'crosshair';
+
+            if (node && node !== this.hoveredNode) {
+                if (this.hoveredNode) this.resetNodeScale(this.hoveredNode);
+
+                this.hoveredNode = node;
+                this.showTooltip(event, node);
+
+                new TWEEN.Tween(node.mesh.scale)
+                    .to({ x: 1.15, y: 1.15, z: 1.15 }, 200)
+                    .easing(TWEEN.Easing.Quadratic.Out)
+                    .start();
+            } else if (node) {
+                this.updateTooltipPosition(event);
+            }
+        } else {
+            this.container.style.cursor = 'default';
+            this.hideTooltip();
+
+            if (this.hoveredNode) {
+                this.resetNodeScale(this.hoveredNode);
+                this.hoveredNode = null;
+            }
         }
     }
 

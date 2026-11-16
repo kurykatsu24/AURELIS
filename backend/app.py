@@ -32,9 +32,7 @@ def run_scan_cycle():
         
         # 2. Gateway Health Ping (Provides lightweight latency/loss metrics for the Overview tab)
         net_info = get_local_network_info()
-        # Safely guess the gateway IP by replacing the CIDR suffix with .1 (e.g., 192.168.86.1)
-        gateway_ip = net_info.get("network_cidr", "192.168.1.0/24").split('/')[0]
-        gateway_ip = gateway_ip.rsplit('.', 1)[0] + '.1' 
+        gateway_ip = net_info.get("gateway_ip") or (net_info.get("network_cidr", "192.168.1.0/24").split('/')[0].rsplit('.', 1)[0] + '.1')
         
         ping_res = run_ping(gateway_ip, count=2) # Only 2 packets to prevent network strain
         log_ping(
@@ -68,7 +66,12 @@ def network_info():
     """Phase 2: Retrieve active outbound IP and CIDR subnet block."""
     try:
         info = get_local_network_info()
-        return jsonify({"success": True, "local_ip": info.get("local_ip"), "network_cidr": info.get("network_cidr")}), 200
+        return jsonify({
+            "success": True,
+            "local_ip": info.get("local_ip"),
+            "network_cidr": info.get("network_cidr"),
+            "gateway_ip": info.get("gateway_ip")
+        }), 200
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -88,12 +91,14 @@ def get_devices():
         threading.Thread(target=run_scan_cycle, daemon=True).start()
         is_scanning = True
         time.sleep(0.1) # Brief pause to allow the lock to engage
-        
+
+    net_info = get_local_network_info()
     with cache_lock:
         return jsonify({
             "success": True,
             "count": len(latest_scan_cache["devices"]),
             "devices": latest_scan_cache["devices"],
+            "gateway_ip": net_info.get("gateway_ip"),
             "last_scanned": latest_scan_cache["last_scanned"],
             "gateway_health": latest_scan_cache["gateway_health"],
             "is_scanning": latest_scan_cache["is_scanning"] or is_scanning

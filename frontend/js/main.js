@@ -162,6 +162,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const lastScanEl = document.querySelector('.last-scan span');
             if (lastScanEl) lastScanEl.textContent = "Connection Lost";
         }
+
+        window.findGatewayDevice = function (devices) {
+            if (!devices || devices.length === 0) return null;
+            if (window.aurelisGatewayIp) {
+                const exact = devices.find(d => d.ip_address === window.aurelisGatewayIp);
+                if (exact) return exact;
+            }
+            return devices.find(d => d.ip_address.endsWith('.1') || d.ip_address.endsWith('.254')) || null;
+        };
     }
 
     // Persistent State Tracker & UI Rendering Engine
@@ -565,23 +574,43 @@ document.addEventListener('DOMContentLoaded', () => {
     let isCurrentlyScanning = false;
 
     function setScanButtonState(state, seconds = 0) {
+        if (!scanBtn) return;
         const mapScanTitle = document.getElementById('map-scan-title');
         const mapScanSub = document.getElementById('map-scan-sub');
 
         if (state === 'scanning') {
             scanBtn.disabled = true;
-            scanBtn.innerHTML = `<i data-lucide="loader"></i> Scanning (${seconds}s)`;
+            // Only inject the radar SVG once so the spin animation never resets/flickers
+            if (scanBtn.dataset.btnState !== 'scanning') {
+                scanBtn.dataset.btnState = 'scanning';
+                scanBtn.innerHTML = `<i data-lucide="radar" class="map-scan-spinner" style="width: 15px; height: 15px;"></i> <span>Scanning (<span id="scan-btn-sec">${seconds}</span>s)</span>`;
+                lucide.createIcons();
+            } else {
+                const secEl = document.getElementById('scan-btn-sec');
+                if (secEl) secEl.textContent = seconds;
+            }
             if (mapScanTitle) mapScanTitle.textContent = 'Scanning Network Topology...';
             if (mapScanSub) mapScanSub.textContent = `Discovering local gateway & nodes (${seconds}s elapsed)`;
         } else if (state === 'resting') {
             scanBtn.disabled = false;
-            scanBtn.innerHTML = `<i data-lucide="clock"></i> Next scan in ${seconds}s`;
+            if (scanBtn.dataset.btnState !== 'resting') {
+                scanBtn.dataset.btnState = 'resting';
+                scanBtn.innerHTML = `<i data-lucide="clock" style="width: 14px; height: 14px;"></i> <span>Next scan in <span id="scan-btn-sec">${seconds}</span>s</span>`;
+                lucide.createIcons();
+            } else {
+                const secEl = document.getElementById('scan-btn-sec');
+                if (secEl) secEl.textContent = seconds;
+            }
             if (deviceTracker.size === 0 && mapScanSub) {
                 mapScanSub.textContent = `Next automatic sweep in ${seconds}s`;
             }
         } else if (state === 'manual') {
             scanBtn.disabled = false;
-            scanBtn.innerHTML = `<i data-lucide="refresh-cw"></i> Scan Network`;
+            if (scanBtn.dataset.btnState !== 'manual') {
+                scanBtn.dataset.btnState = 'manual';
+                scanBtn.innerHTML = `<i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Scan Network`;
+                lucide.createIcons();
+            }
             if (deviceTracker.size === 0 && mapScanTitle && mapScanSub) {
                 mapScanTitle.textContent = 'No Topology Data Yet';
                 mapScanSub.textContent = 'Click "Scan Network" on Overview to map devices';
@@ -596,6 +625,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
 
             if (!data.success) return;
+            if (data.gateway_ip) window.aurelisGatewayIp = data.gateway_ip;
 
             // --- NEW: Update Top Bar Last Scan Time ---
             const lastScanEl = document.querySelector('.last-scan span');
@@ -1109,10 +1139,12 @@ document.addEventListener('DOMContentLoaded', () => {
                             row.dataset.selected = 'false';
                         });
 
-                        // Highlight active row using the new variable
+                        // Highlight active row with its unique procedural neon color
                         const colors = getColorForIP(stat.ip_address);
                         tr.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                        tr.style.borderLeft = `3px solid ${colors.baseColor}`; // <--- UPDATE THIS
+                        tr.style.borderLeft = `3px solid ${colors.tableHighlight}`;
+                        tr.children[0].style.color = colors.tableHighlight;
+                        tr.children[0].style.fontWeight = '700';
                         tr.dataset.selected = 'true';
 
                         // Save the state so the live-refresh doesn't force a jump
@@ -1411,7 +1443,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.getElementById('edit-router-btn')?.addEventListener('click', () => {
-        const gateway = Array.from(deviceTracker.values()).find(d => d.ip_address.endsWith('.1'));
+        const gateway = window.findGatewayDevice(Array.from(deviceTracker.values()));
         if (gateway) openVerifyModal(gateway.mac_address);
     });
 
