@@ -147,6 +147,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
 
             if (data.success) {
+                window.aurelisLocalIp = data.local_ip;
+                window.aurelisGatewayIp = data.gateway_ip || null;
                 ipDisplay.textContent = `SUBNET: ${data.network_cidr} (HOST: ${data.local_ip})`;
                 statusText.textContent = "Network Monitoring Active";
                 statusDot.className = "status-dot online";
@@ -163,6 +165,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (lastScanEl) lastScanEl.textContent = "Connection Lost";
         }
     }
+
+    window.findGatewayDevice = function (devices) {
+        if (!devices || devices.length === 0) return null;
+        if (window.aurelisGatewayIp) {
+            const exact = devices.find(d => d.ip_address === window.aurelisGatewayIp);
+            if (exact) return exact;
+        }
+        return devices.find(d => d.ip_address.endsWith('.1') || d.ip_address.endsWith('.254')) || null;
+    };
 
     // Persistent State Tracker & UI Rendering Engine
     const deviceTracker = new Map(); // Tracks devices by MAC Address across multiple scans
@@ -216,7 +227,38 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Phase 10: Render Network Performance Line Chart
     // Phase 10: Initial Load of Network Performance History
+
+    // Custom Chart.js Plugin to add a white neon glow to line datasets
+    const neonGlowPlugin = {
+        id: 'neonGlow',
+        beforeDatasetDraw(chart, args, options) {
+            const ctx = chart.ctx;
+            if (chart.config.type === 'line' && args.meta.type === 'line') {
+                ctx.save();
+
+                // Set the glow color strictly to white, ignoring the dataset's border color
+                ctx.shadowColor = '#ee7c97b6';
+
+                // Tip: If pure white is too intense, use an rgba value like 'rgba(255, 255, 255, 0.6)'
+                ctx.shadowBlur = 20;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+            }
+        },
+        afterDatasetDraw(chart, args, options) {
+            chart.ctx.restore();
+        }
+    };
+
+    function formatChartDateTime(dateObj) {
+        if (!dateObj || isNaN(dateObj.getTime())) return '--';
+        const datePart = dateObj.toLocaleDateString([], { month: 'short', day: '2-digit', year: 'numeric' });
+        const timePart = dateObj.toLocaleTimeString([], { hour12: false });
+        return `${datePart} • ${timePart}`;
+    }
+
     async function updateNetworkPerformanceChart() {
+
         if (typeof DESIGN_MODE !== 'undefined' && DESIGN_MODE) return;
 
         const perfCtx = document.getElementById('overview-performance-chart');
@@ -226,11 +268,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Define Gradient
         let perfGradient = ctx.createLinearGradient(0, 0, 0, 400);
-        perfGradient.addColorStop(0, 'rgba(255, 255, 255, 0.8)');
-        perfGradient.addColorStop(0.3, 'rgba(234, 123, 148, 0.5)');
+
+        perfGradient.addColorStop(0, 'rgba(232, 112, 140, 0.4)');
+        perfGradient.addColorStop(0.4, 'rgba(226, 99, 129, 0.2)');
         perfGradient.addColorStop(1, 'rgba(234, 123, 148, 0.0)');
 
         let initialLabels = [];
+        let initialFullDates = [];
         let initialData = [];
 
         try {
@@ -238,10 +282,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const result = await response.json();
 
             if (result.success && result.data.length > 0) {
-                // Parse DB history (if any) to local time
                 initialLabels = result.labels.map(utcStr => {
-                    const dateObj = new Date(utcStr + 'Z');
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
                     return dateObj.toLocaleTimeString([], { hour12: false });
+                });
+                initialFullDates = result.labels.map(utcStr => {
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
+                    return formatChartDateTime(dateObj);
                 });
                 initialData = result.data;
             }
@@ -260,13 +307,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 datasets: [{
                     label: 'Total Connected Devices',
                     data: initialData,
-                    borderColor: '#EA7B94',
+                    borderColor: '#f8beccff',
                     backgroundColor: perfGradient,
                     borderWidth: 3,
                     fill: true,
                     tension: 0.4,
-                    pointBackgroundColor: '#FFFFFF',
-                    pointBorderColor: '#EA7B94',
+                    pointBackgroundColor: '#000000ff',
+                    pointBorderColor: '#f8beccff',
                     pointBorderWidth: 2,
                     pointRadius: 4,
                     pointHoverRadius: 7
@@ -279,9 +326,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 plugins: {
                     legend: { display: false },
                     tooltip: {
-                        backgroundColor: 'rgba(25, 27, 33, 0.9)',
-                        titleFont: { family: 'Space Mono', size: 12 },
-                        bodyFont: { family: 'Unbounded', size: 14 }
+                        backgroundColor: 'rgba(25, 27, 33, 0.94)',
+                        titleFont: { family: 'Space Mono', size: 11 },
+                        bodyFont: { family: 'Unbounded', size: 14 },
+                        callbacks: {
+                            title: (items) => {
+                                const idx = items[0]?.dataIndex ?? 0;
+                                return overviewPerformanceInstance?.fullDateLabels?.[idx] || items[0]?.label || '';
+                            }
+                        }
                     }
                 },
                 scales: {
@@ -299,36 +352,47 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     }
                 }
-            }
+            },
+            plugins: [neonGlowPlugin]
         });
+
+        overviewPerformanceInstance.fullDateLabels = initialFullDates;
     }
 
     // Phase 10: Push Live Data to Chart directly from Frontend state
     function pushLiveNetworkPerformanceData(deviceCount) {
         if (!overviewPerformanceInstance) return;
 
-        // Generate the exact current local time
-        const nowString = new Date().toLocaleTimeString([], { hour12: false });
+        const nowObj = new Date();
+        const nowString = nowObj.toLocaleTimeString([], { hour12: false });
+        const fullDateStr = formatChartDateTime(nowObj);
 
-        // Push the new data point to the end of the arrays
         overviewPerformanceInstance.data.labels.push(nowString);
+        overviewPerformanceInstance.fullDateLabels = overviewPerformanceInstance.fullDateLabels || [];
+        overviewPerformanceInstance.fullDateLabels.push(fullDateStr);
         overviewPerformanceInstance.data.datasets[0].data.push(deviceCount);
 
-        // If we have more than 10 points, shift the oldest one off the front
         if (overviewPerformanceInstance.data.labels.length > 10) {
             overviewPerformanceInstance.data.labels.shift();
+            overviewPerformanceInstance.fullDateLabels.shift();
             overviewPerformanceInstance.data.datasets[0].data.shift();
         }
 
-        // Update smoothly without the vertical bounce
         overviewPerformanceInstance.update('none');
     }
 
     // Keyed Node DOM Reconciliation Helper (Fixes innerHTML thrashing)
+    function getDeviceShapeClass(deviceType) {
+        if (deviceType === 'randomized') return 'pyramid-randomized';
+        if (deviceType === 'laptop') return 'circle-laptop';
+        if (deviceType === 'iot') return 'circle-iot';
+        if (deviceType === 'other') return 'circle-other';
+        return 'circle-mobile';
+    }
+
     function updateDeviceTable(tbodyElement, devices) {
         if (!tbodyElement) return;
 
-        // Clear out any "No network scanned yet" or loading rows if real data is present
         if (devices.length > 0 && tbodyElement.querySelector('td[colspan]')) {
             tbodyElement.innerHTML = '';
         }
@@ -341,14 +405,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const targetMacs = new Set(devices.map(d => d.mac_address));
 
-        // 1. Remove rows no longer present in target dataset
         existingRows.forEach((row, mac) => {
-            if (!targetMacs.has(mac)) {
-                row.remove();
-            }
+            if (!targetMacs.has(mac)) row.remove();
         });
 
-        // 2. Update existing rows or append new ones in exact array order
         devices.forEach((device, index) => {
             const timeString = device.firstSeen.toLocaleTimeString([], { hour12: false });
             let badgeClass = 'badge-online';
@@ -362,12 +422,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 displayStatus = 'Reachable';
             }
 
+            const shapeClass = getDeviceShapeClass(device.device_type);
+            const trustHTML = device.is_trusted ? `<span class="trust-pill">TRUSTED</span>` : '';
+            const nameCellHTML = `<span class="device-name-cell"><span class="legend-shape ${shapeClass}" title="${(device.device_type || 'mobile').toUpperCase()}"></span><span>${device.hostname}</span>${trustHTML}</span>`;
+
             let row = existingRows.get(device.mac_address);
 
             if (row) {
-                // Granular cell updating (only mutate changed cells to avoid thrashing)
                 const cells = row.children;
-                if (cells[0].textContent !== device.hostname) cells[0].textContent = device.hostname;
+                if (cells[0].innerHTML !== nameCellHTML) cells[0].innerHTML = nameCellHTML;
                 if (cells[1].textContent !== device.ip_address) cells[1].textContent = device.ip_address;
                 if (cells[2].textContent !== device.mac_address) cells[2].textContent = device.mac_address;
                 if (cells[3].textContent !== timeString) cells[3].textContent = timeString;
@@ -379,24 +442,29 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (badge.textContent !== displayStatus) badge.textContent = displayStatus;
                 }
 
-                // Ensure row position matches array order
                 if (tbodyElement.children[index] !== row) {
                     tbodyElement.insertBefore(row, tbodyElement.children[index] || null);
                 }
             } else {
-                // Construct new keyed row
                 row = document.createElement('tr');
                 row.setAttribute('data-mac', device.mac_address);
                 row.innerHTML = `
-                    <td>${device.hostname}</td>
+                    <td>${nameCellHTML}</td>
                     <td class="font-mono">${device.ip_address}</td>
                     <td class="font-mono">${device.mac_address}</td>
                     <td class="font-mono" style="opacity: 0.7;">${timeString}</td>
                     <td><span class="badge ${badgeClass}">${displayStatus}</span></td>
+                    <td style="text-align: right;">
+                        <button type="button" class="map-hud-edit-btn verify-device-btn" data-mac="${device.mac_address}" title="Label & Verify Hardware">
+                            <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
+                        </button>
+                    </td>
                 `;
+                row.querySelector('.verify-device-btn').addEventListener('click', () => openVerifyModal(device.mac_address));
                 tbodyElement.insertBefore(row, tbodyElement.children[index] || null);
             }
         });
+        lucide.createIcons();
     }
 
     function renderDevices() {
@@ -496,11 +564,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 // We don't need a second update() here because we updated before calculating
             }
-
-            // 3. Update Network Map if active
-            if (document.getElementById('map').classList.contains('active')) {
-                drawNetworkMap();
-            }
         }
     }
 
@@ -514,17 +577,47 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function setScanButtonState(state, seconds = 0) {
         if (!scanBtn) return;
+        const mapScanTitle = document.getElementById('map-scan-title');
+        const mapScanSub = document.getElementById('map-scan-sub');
+
         if (state === 'scanning') {
             scanBtn.disabled = true;
-            scanBtn.innerHTML = `<i data-lucide="loader"></i> Scanning (${seconds}s)`;
+            // Only inject the radar SVG once so the spin animation never resets/flickers
+            if (scanBtn.dataset.btnState !== 'scanning') {
+                scanBtn.dataset.btnState = 'scanning';
+                scanBtn.innerHTML = `<i data-lucide="radar" class="map-scan-spinner" style="width: 15px; height: 15px;"></i> <span>Scanning (<span id="scan-btn-sec">${seconds}</span>s)</span>`;
+                lucide.createIcons();
+            } else {
+                const secEl = document.getElementById('scan-btn-sec');
+                if (secEl) secEl.textContent = seconds;
+            }
+            if (mapScanTitle) mapScanTitle.textContent = 'Scanning Network Topology...';
+            if (mapScanSub) mapScanSub.textContent = `Discovering local gateway & nodes (${seconds}s elapsed)`;
         } else if (state === 'resting') {
             scanBtn.disabled = false;
-            scanBtn.innerHTML = `<i data-lucide="clock"></i> Next scan in ${seconds}s`;
+            if (scanBtn.dataset.btnState !== 'resting') {
+                scanBtn.dataset.btnState = 'resting';
+                scanBtn.innerHTML = `<i data-lucide="clock" style="width: 14px; height: 14px;"></i> <span>Next scan in <span id="scan-btn-sec">${seconds}</span>s</span>`;
+                lucide.createIcons();
+            } else {
+                const secEl = document.getElementById('scan-btn-sec');
+                if (secEl) secEl.textContent = seconds;
+            }
+            if (deviceTracker.size === 0 && mapScanSub) {
+                mapScanSub.textContent = `Next automatic sweep in ${seconds}s`;
+            }
         } else if (state === 'manual') {
             scanBtn.disabled = false;
-            scanBtn.innerHTML = `<i data-lucide="refresh-cw"></i> Scan Network`;
+            if (scanBtn.dataset.btnState !== 'manual') {
+                scanBtn.dataset.btnState = 'manual';
+                scanBtn.innerHTML = `<i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Scan Network`;
+                lucide.createIcons();
+            }
+            if (deviceTracker.size === 0 && mapScanTitle && mapScanSub) {
+                mapScanTitle.textContent = 'No Topology Data Yet';
+                mapScanSub.textContent = 'Click "Scan Network" on Overview to map devices';
+            }
         }
-        lucide.createIcons();
     }
 
     async function fetchAndSyncNetworkState(triggerNewScan = false) {
@@ -534,6 +627,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
 
             if (!data.success) return;
+            if (data.gateway_ip) window.aurelisGatewayIp = data.gateway_ip;
 
             // --- NEW: Update Top Bar Last Scan Time ---
             const lastScanEl = document.querySelector('.last-scan span');
@@ -564,6 +658,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else {
                     const existing = deviceTracker.get(device.mac_address);
                     existing.ip_address = device.ip_address;
+                    existing.hostname = device.hostname;
+                    existing.raw_hostname = device.raw_hostname || existing.raw_hostname;
+                    existing.custom_name = device.custom_name;
+                    existing.device_type = device.device_type || existing.device_type;
+                    existing.vendor = device.vendor || existing.vendor;
+                    existing.is_randomized = device.is_randomized;
+                    existing.is_trusted = device.is_trusted;
                     if (existing.status !== 'unreachable') existing.status = device.status;
                 }
             });
@@ -600,6 +701,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     const historySection = document.getElementById('history');
                     if (historySection && historySection.classList.contains('active')) fetchHistory();
 
+                    // ---> NEW: TRIGGER LIVE ANALYTICS REFRESH <---
+                    const reportsSection = document.getElementById('reports');
+                    if (reportsSection && reportsSection.classList.contains('active')) {
+                        loadAnalyticsDashboard();
+                    }
+                    // ---------------------------------------------
+
+                    // --- NEW: Fix Topology Thrashing (Only redraw when scan finishes) ---
+                    if (document.getElementById('map').classList.contains('active')) drawNetworkMap();
+
                     // ---> YOUR RECENT ACTIVITY LOGIC STRICTLY PRESERVED <---
                     if (recentActivityList) {
                         const now = new Date().toLocaleTimeString([], { hour12: false });
@@ -627,11 +738,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 // Start the countdown timer for the next cycle
-                const delayMs = parseInt(localStorage.getItem('aurelis-scan-interval') || '15000', 10);
+                const delaySetting = localStorage.getItem('aurelis-scan-interval') || '15000';
+                const delayMs = parseInt(delaySetting, 10);
 
-                if (delayMs === 0) {
+                if (delayMs === -1) {
+                    // Manual Scans Only
                     setScanButtonState('manual');
+                } else if (delayMs === 0) {
+                    // Aggressive (0s rest) - Instantly trigger the next scan
+                    setScanButtonState('resting', 0);
+                    setTimeout(() => fetchAndSyncNetworkState(true), 500);
                 } else {
+                    // Balanced or Relaxed (Countdown)
                     restRemainingSeconds = delayMs / 1000;
                     setScanButtonState('resting', restRemainingSeconds);
 
@@ -664,8 +782,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Pause / Resume polling dynamically based on Page Visibility API
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-            pollNetworkState();
+        if (!document.hidden && !isCurrentlyScanning) {
+            fetchAndSyncNetworkState(false);
         }
     });
 
@@ -712,7 +830,14 @@ document.addEventListener('DOMContentLoaded', () => {
                             break;
                         }
                     }
-                    renderDevices(); // Forces UI, badges, and progress bars to update immediately
+                    renderDevices(); // Forces UI, badges, and progress bars to update immediate    
+
+                    // --- NEW: Force Analytics to recalculate in the background ---
+                    const historySection = document.getElementById('history');
+                    if (historySection && historySection.classList.contains('active')) fetchHistory();
+                    loadAnalyticsDashboard();
+                    // -------------------------------------------------------------
+
                 } else {
                     alert("Diagnostic error: " + result.error);
                 }
@@ -928,59 +1053,185 @@ document.addEventListener('DOMContentLoaded', () => {
     // Analytics & Reports Integration (Phase 7)
     let latencyChartInstance = null;
     let packetLossChartInstance = null;
+    let currentSelectedIP = null; // Track the currently viewed IP to prevent UI jumping
+
+    // Dedicated plugin for the Analytics Chart (Subtle hue-matched glow)
+    const dynamicGlowPlugin = {
+        id: 'dynamicGlow',
+        beforeDatasetDraw(chart, args, options) {
+            const ctx = chart.ctx;
+            if (chart.config.type === 'line' && args.meta.type === 'line') {
+                ctx.save();
+
+                // Bypass the compiled options and grab our custom variable directly from the raw dataset
+                const datasetIndex = args.meta.index;
+                const rawDataset = chart.data.datasets[datasetIndex];
+
+                // Use our custom glowColor, and safely fallback to the borderColor just in case
+                const glowColor = rawDataset.glowColor || rawDataset.borderColor;
+
+                ctx.shadowColor = glowColor;
+                ctx.shadowBlur = 10;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+            }
+        },
+        afterDatasetDraw(chart, args, options) {
+            chart.ctx.restore();
+        }
+    };
+
+    // Procedurally generates a split color palette based on the IP string
+    function getColorForIP(ip) {
+        let hash = 0;
+        for (let i = 0; i < ip.length; i++) {
+            hash = ip.charCodeAt(i) + ((hash << 5) - hash);
+        }
+        const hue = Math.abs(hash) % 360;
+
+        return {
+            almostWhiteLine: `hsl(${hue}, 60%, 78%)`, // High lightness, pale tint
+            vibrantGlow: `hsl(${hue}, 50%, 50%)`,     // High saturation, rich neon
+            tableHighlight: `hsl(${hue}, 70%, 65%)`,  // Standard UI accent
+            bgTop: `hsla(${hue}, 70%, 65%, 0.4)`,
+            bgBottom: `hsla(${hue}, 70%, 65%, 0.0)`
+        };
+    }
 
     async function loadAnalyticsDashboard() {
         const statsBody = document.getElementById('statistics-table-body');
         if (!statsBody) return;
 
         try {
-            const response = await fetch(`${API_BASE_URL}/reports/statistics`);
-            const result = await response.json();
+            const statsRes = await fetch(`${API_BASE_URL}/reports/statistics`);
+            const statsResult = await statsRes.json();
 
-            if (result.success && result.data.length > 0) {
-                const statsData = result.data;
-
-                // 1. Populate Statistics Table
+            if (statsResult.success && statsResult.data.length > 0) {
+                const statsData = statsResult.data;
                 statsBody.innerHTML = '';
-                statsData.forEach(stat => {
+
+                statsData.forEach((stat) => {
                     const tr = document.createElement('tr');
+                    tr.style.cursor = 'pointer';
+                    tr.style.transition = 'background-color 0.2s ease, border-left 0.2s ease';
+                    tr.dataset.ip = stat.ip_address;
+                    tr.dataset.selected = 'false';
+
                     tr.innerHTML = `
                         <td class="font-mono">${stat.ip_address}</td>
                         <td class="font-mono">${stat.avg_latency} ms</td>
                         <td class="font-mono">${stat.max_latency} ms</td>
                         <td class="font-mono">${stat.avg_packet_loss}%</td>
                     `;
+
+                    // Hover Effects
+                    tr.addEventListener('mouseenter', () => {
+                        if (tr.dataset.selected !== 'true') tr.style.backgroundColor = 'rgba(255, 255, 255, 0.02)';
+                    });
+                    tr.addEventListener('mouseleave', () => {
+                        if (tr.dataset.selected !== 'true') tr.style.backgroundColor = 'transparent';
+                    });
+
+                    // Click to Select & Render
+                    tr.addEventListener('click', () => {
+                        // Reset all rows
+                        Array.from(statsBody.children).forEach(row => {
+                            row.style.backgroundColor = 'transparent';
+                            row.style.borderLeft = 'none';
+                            row.dataset.selected = 'false';
+                        });
+
+                        // Highlight active row with its unique procedural neon color
+                        const colors = getColorForIP(stat.ip_address);
+                        tr.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
+                        tr.style.borderLeft = `3px solid ${colors.tableHighlight}`;
+                        tr.children[0].style.color = colors.tableHighlight;
+                        tr.children[0].style.fontWeight = '700';
+                        tr.dataset.selected = 'true';
+
+                        // Save the state so the live-refresh doesn't force a jump
+                        currentSelectedIP = stat.ip_address;
+
+                        renderTrendCharts(stat.ip_address, colors);
+                    });
+
                     statsBody.appendChild(tr);
                 });
 
-                // Prepare Data for Charts
-                const labels = statsData.map(s => s.ip_address);
-                const avgLatencies = statsData.map(s => s.avg_latency);
-                const packetLosses = statsData.map(s => s.avg_packet_loss);
+                window.currentStatsData = statsData;
 
-                // 2. Render Latency Trend Chart (Smooth curve with gradient)
+                // Restore previous selection, or default to the first row
+                if (currentSelectedIP) {
+                    const targetRow = Array.from(statsBody.children).find(row => row.dataset.ip === currentSelectedIP);
+                    if (targetRow) {
+                        targetRow.click();
+                    } else if (statsBody.firstChild) {
+                        statsBody.firstChild.click(); // Fallback if IP was wiped
+                    }
+                } else if (statsBody.firstChild) {
+                    statsBody.firstChild.click();
+                }
+
+            } else {
+                statsBody.innerHTML = `<tr><td colspan="4" style="text-align:center; opacity:0.5;">No ping diagnostics recorded yet. Run a ping test first.</td></tr>`;
+            }
+        } catch (error) {
+            console.error("Failed to load analytics:", error);
+        }
+    }
+
+    async function renderTrendCharts(ipAddress, colors) {
+        try {
+            const res = await fetch(`${API_BASE_URL}/reports/trend/${ipAddress}`);
+            const result = await res.json();
+
+            if (result.success && result.labels.length > 0) {
+                // Determine Hostname from Tracker
+                let hostname = "UNKNOWN";
+                for (let [mac, device] of deviceTracker.entries()) {
+                    if (device.ip_address === ipAddress && device.hostname !== "Unknown") {
+                        hostname = device.hostname;
+                        break;
+                    }
+                }
+
+                // Update Subtext Label safely
+                const labelEl = document.getElementById('trend-target-label');
+                if (labelEl) labelEl.textContent = `(Target: ${hostname} - ${ipAddress})`;
+
+                // Convert UTC to Local Time & Full Date+Time for hover tooltips
+                const timeLabels = result.labels.map(utcStr => {
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
+                    return dateObj.toLocaleTimeString([], { hour12: false });
+                });
+                const fullDateLabels = result.labels.map(utcStr => {
+                    const dateObj = new Date(utcStr.replace(' ', 'T') + 'Z');
+                    return formatChartDateTime(dateObj);
+                });
+
+                // Render Latency Trend Chart
                 const latCtx = document.getElementById('latency-trend-chart').getContext('2d');
-
-                // Create glowing gradient
                 let latGradient = latCtx.createLinearGradient(0, 0, 0, 250);
-                latGradient.addColorStop(0, 'rgba(234, 123, 148, 0.4)'); // var(--color-pink)
-                latGradient.addColorStop(1, 'rgba(234, 123, 148, 0.0)');
+                latGradient.addColorStop(0, colors.bgTop);
+                latGradient.addColorStop(1, colors.bgBottom);
 
                 if (latencyChartInstance) latencyChartInstance.destroy();
                 latencyChartInstance = new Chart(latCtx, {
                     type: 'line',
                     data: {
-                        labels: labels,
+                        labels: timeLabels,
                         datasets: [{
                             label: 'Avg Latency (ms)',
-                            data: avgLatencies,
-                            borderColor: '#EA7B94',
+                            data: result.latency,
+                            // Apply the split colors
+                            borderColor: colors.almostWhiteLine,
+                            glowColor: colors.vibrantGlow, // Feeds the dynamicGlowPlugin
                             backgroundColor: latGradient,
                             borderWidth: 2,
                             fill: true,
-                            tension: 0.4, // Smooth curves like the reference image
-                            pointBackgroundColor: '#08090C',
-                            pointBorderColor: '#EA7B94',
+                            tension: 0.4,
+                            pointBackgroundColor: '#000000ff',
+                            pointBorderColor: colors.lightLine,
                             pointBorderWidth: 2,
                             pointRadius: 4,
                             pointHoverRadius: 6
@@ -989,26 +1240,37 @@ document.addEventListener('DOMContentLoaded', () => {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { display: false } },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: 'rgba(25, 27, 33, 0.94)',
+                                titleFont: { family: 'Space Mono', size: 11 },
+                                callbacks: {
+                                    title: (items) => fullDateLabels[items[0]?.dataIndex ?? 0] || items[0]?.label || ''
+                                }
+                            }
+                        },
                         scales: {
-                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' } },
-                            x: { grid: { display: false }, ticks: { color: '#a7a9b2' } }
+                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' }, beginAtZero: true },
+                            x: { grid: { display: false }, ticks: { color: '#a7a9b2', maxTicksLimit: 6 } }
                         }
-                    }
+                    },
+                    // Attach the NEW plugin here
+                    plugins: [dynamicGlowPlugin]
                 });
 
-                // 3. Render Packet Loss Chart (Bar Chart)
+                // Render Packet Loss Bar Chart
                 const lossCtx = document.getElementById('packet-loss-chart').getContext('2d');
                 if (packetLossChartInstance) packetLossChartInstance.destroy();
                 packetLossChartInstance = new Chart(lossCtx, {
                     type: 'bar',
                     data: {
-                        labels: labels,
+                        labels: timeLabels,
                         datasets: [{
                             label: 'Packet Loss (%)',
-                            data: packetLosses,
-                            backgroundColor: 'rgba(81, 167, 248, 0.7)', // --color-online
-                            borderColor: '#51A7F8',
+                            data: result.loss,
+                            backgroundColor: colors.bgTop,
+                            borderColor: colors.border,
                             borderWidth: 1,
                             borderRadius: 4
                         }]
@@ -1016,22 +1278,25 @@ document.addEventListener('DOMContentLoaded', () => {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { display: false } },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: 'rgba(25, 27, 33, 0.94)',
+                                titleFont: { family: 'Space Mono', size: 11 },
+                                callbacks: {
+                                    title: (items) => fullDateLabels[items[0]?.dataIndex ?? 0] || items[0]?.label || ''
+                                }
+                            }
+                        },
                         scales: {
-                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' } },
-                            x: { grid: { display: false }, ticks: { color: '#a7a9b2' } }
+                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a7a9b2' }, beginAtZero: true },
+                            x: { grid: { display: false }, ticks: { color: '#a7a9b2', maxTicksLimit: 6 } }
                         }
                     }
                 });
-
-                // Store data globally for the report generator
-                window.currentStatsData = statsData;
-
-            } else {
-                statsBody.innerHTML = `<tr><td colspan="4" style="text-align:center; opacity:0.5;">No ping diagnostics recorded yet. Run a ping test first.</td></tr>`;
             }
         } catch (error) {
-            console.error("Failed to load analytics:", error);
+            console.error("Failed to render trend charts:", error);
         }
     }
 
@@ -1119,7 +1384,8 @@ document.addEventListener('DOMContentLoaded', () => {
         intervalSelect.addEventListener('change', (e) => {
             const newInterval = e.target.value;
             localStorage.setItem('aurelis-scan-interval', newInterval);
-            pollNetworkState(); // Re-trigger polling chain with updated interval
+            clearInterval(uiTimerId);
+            fetchAndSyncNetworkState(false);
         });
     }
 
@@ -1156,9 +1422,177 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Override the old hardcoded 15-second load interval we placed earlier
-    // (You can delete the old setInterval block inside window.addEventListener('load') if you want, 
-    // as applyScanInterval() now handles it natively!)
+    // ==========================================
+    // Hardware Alias & Trust Verification Modal
+    // ==========================================
+    const verifyModal = document.getElementById('device-verify-modal');
+    const verifyMeta = document.getElementById('verify-modal-meta');
+    const verifyNameInput = document.getElementById('verify-custom-name');
+    const verifyTypeSelect = document.getElementById('verify-device-type');
+    const verifyTrustedCheck = document.getElementById('verify-is-trusted');
+    const saveVerifyBtn = document.getElementById('save-verify-btn');
+    let activeVerifyMac = null;
+
+    function openVerifyModal(macAddress) {
+        const device = deviceTracker.get(macAddress);
+        if (!device || !verifyModal) return;
+
+        activeVerifyMac = macAddress;
+        verifyMeta.textContent = `IP: ${device.ip_address} | MAC: ${device.mac_address} | Vendor: ${device.vendor || 'Unknown'}`;
+        verifyNameInput.value = device.custom_name || (device.hostname !== 'Unknown' ? device.hostname : '');
+        verifyTypeSelect.value = 'auto';
+        verifyTrustedCheck.checked = Boolean(device.is_trusted);
+        verifyModal.style.display = 'flex';
+    }
+
+    document.getElementById('edit-router-btn')?.addEventListener('click', () => {
+        const gateway = window.findGatewayDevice(Array.from(deviceTracker.values()));
+        if (gateway) openVerifyModal(gateway.mac_address);
+    });
+
+    document.getElementById('close-verify-modal')?.addEventListener('click', () => {
+        if (verifyModal) verifyModal.style.display = 'none';
+    });
+    document.getElementById('cancel-verify-btn')?.addEventListener('click', () => {
+        if (verifyModal) verifyModal.style.display = 'none';
+    });
+
+    saveVerifyBtn?.addEventListener('click', async () => {
+        if (!activeVerifyMac) return;
+        const device = deviceTracker.get(activeVerifyMac);
+        if (!device) return;
+
+        const customName = verifyNameInput.value.trim();
+        const deviceType = verifyTypeSelect.value;
+        const isTrusted = verifyTrustedCheck.checked;
+
+        saveVerifyBtn.disabled = true;
+        saveVerifyBtn.textContent = 'Saving...';
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/devices/registry`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mac_address: activeVerifyMac,
+                    custom_name: customName,
+                    device_type: deviceType,
+                    is_trusted: isTrusted,
+                    raw_hostname: device.raw_hostname || device.hostname
+                })
+            });
+            const result = await res.json();
+            if (result.success) {
+                device.custom_name = customName || null;
+                device.hostname = customName || device.raw_hostname || 'Unknown';
+                if (deviceType !== 'auto') device.device_type = deviceType;
+                device.is_trusted = isTrusted;
+
+                renderDevices();
+                drawNetworkMap();
+                if (document.getElementById('security')?.classList.contains('active')) {
+                    fetchSecurityAlerts();
+                }
+                verifyModal.style.display = 'none';
+            }
+        } catch (err) {
+            console.error('Failed to save device verification:', err);
+        } finally {
+            saveVerifyBtn.disabled = false;
+            saveVerifyBtn.textContent = 'Save & Verify';
+        }
+    });
+
+    // ==========================================
+    // Bell-Curve Scrollbar Progress Indicator
+    // ==========================================
+    function initScrollBellIndicator() {
+        const marker = document.getElementById('scroll-bell-marker');
+        const pctLabel = document.getElementById('scroll-bell-pct');
+        if (!marker || !pctLabel) return;
+
+        let hideTimer = null;
+        let lastY = -1;
+
+        function getScrollContainer() {
+            const candidates = [
+                document.querySelector('.app-container'),
+                document.querySelector('.main-content'),
+                document.documentElement
+            ];
+            for (const el of candidates) {
+                if (el && el.scrollHeight > el.clientHeight + 8) {
+                    return el;
+                }
+            }
+            return null;
+        }
+
+        function hideScrollBell() {
+            clearTimeout(hideTimer);
+            marker.classList.remove('is-visible');
+        }
+
+        function onActiveScroll() {
+            if (document.getElementById('map')?.classList.contains('active')) {
+                hideScrollBell();
+                return;
+            }
+
+            const scroller = getScrollContainer();
+            if (!scroller) {
+                hideScrollBell();
+                return;
+            }
+
+            const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+            if (maxScroll <= 8) {
+                hideScrollBell();
+                return;
+            }
+
+            const isDoc = scroller === document.documentElement;
+            const scrollTop = isDoc
+                ? (window.scrollY || document.documentElement.scrollTop)
+                : scroller.scrollTop;
+
+            const progress = Math.min(1, Math.max(0, scrollTop / maxScroll));
+            const pct = Math.round(progress * 100);
+            const pctText = `${String(pct).padStart(2, '0')}%`;
+            if (pctLabel.textContent !== pctText) {
+                pctLabel.textContent = pctText;
+            }
+
+            marker.style.right = '0px';
+
+            // Map 0% -> 100% linearly across the entire visible scroll track
+            const rect = isDoc ? { top: 0, height: window.innerHeight } : scroller.getBoundingClientRect();
+            const trackTop = Math.max(0, rect.top);
+            const trackBottom = Math.min(window.innerHeight, rect.top + rect.height);
+            const markerHeight = 110; // Matches SVG height
+            const edgePad = 4;
+
+            const minY = trackTop + edgePad;
+            const maxY = Math.max(minY, trackBottom - markerHeight - edgePad);
+            const yPos = Math.round((minY + progress * (maxY - minY)) * 10) / 10;
+
+            if (yPos !== lastY) {
+                lastY = yPos;
+                marker.style.transform = `translate3d(0, ${yPos}px, 0)`;
+            }
+
+            marker.classList.add('is-visible');
+            clearTimeout(hideTimer);
+            hideTimer = setTimeout(() => {
+                marker.classList.remove('is-visible');
+            }, 850);
+        }
+
+        window.addEventListener('scroll', onActiveScroll, { capture: true, passive: true });
+        navItems.forEach(item => item.addEventListener('click', hideScrollBell));
+    }
+
+    initScrollBellIndicator();
 
     // Execute the fetch immediately when the app loads
     fetchNetworkInfo();
@@ -1166,10 +1600,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initialize the Overview Performance Chart
     updateNetworkPerformanceChart();
 
+    // Initial state sync with backend
     fetchAndSyncNetworkState(false);
-
-    // Auto-trigger visibility-aware network scan polling on initial page load
-    window.addEventListener('load', () => {
-        pollNetworkState();
-    });
 });

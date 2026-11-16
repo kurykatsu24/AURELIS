@@ -266,6 +266,8 @@ h5 {
     display: flex;
     margin-top: var(--nav-height);
     min-height: calc(100vh - var(--nav-height));
+    position: relative;
+    z-index: 1;
 }
 
 .sidebar {
@@ -281,6 +283,7 @@ h5 {
     flex-direction: column;
     gap: 32px;
     position: fixed;
+    z-index: 20;
     height: calc(100vh - var(--nav-height));
     overflow-y: auto;
 }
@@ -844,4 +847,503 @@ h5 {
 .donut-label.center-pinned {
     left: 50%;
     top: 25%;
+}
+
+/* ==========================================================================
+   Phase 11: Figma Glassmorphism Buttons, Device Color Coding & Map HUD
+   ========================================================================== */
+
+/* Glowing Glass Button (Adapted from Figma Donut Sticker) */
+.btn-glass {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 9px 18px;
+    font-family: var(--font-data);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    color: var(--color-text-primary);
+    background: rgba(217, 217, 217, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    box-shadow: 0px 1.6px 15px rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+/* Non-interactive Live Audit Stream Status (replaces green button-like pill) */
+.audit-stream-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: rgba(81, 167, 248, 0.06);
+    border: 1px dashed rgba(81, 167, 248, 0.28);
+    color: var(--color-online);
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.6px;
+    pointer-events: none;
+    user-select: none;
+    cursor: default;
+    white-space: nowrap;
+}
+
+.audit-pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: var(--color-online);
+    box-shadow: 0 0 8px var(--color-online);
+    animation: auditPulse 2s infinite ease-in-out;
+}
+
+@keyframes auditPulse {
+
+    0%,
+    100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+
+    50% {
+        opacity: 0.45;
+        transform: scale(0.85);
+    }
+}
+
+.btn-glass:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.85);
+    box-shadow: 0px 2px 18px rgba(255, 255, 255, 0.45);
+}
+
+.btn-glass:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.btn-glass-accent {
+    border-color: rgba(234, 123, 148, 0.7);
+    box-shadow: 0px 1.6px 15px rgba(234, 123, 148, 0.32);
+}
+
+.btn-glass-accent:hover:not(:disabled) {
+    border-color: var(--color-pink);
+    background: rgba(234, 123, 148, 0.16);
+    box-shadow: 0px 2px 20px rgba(234, 123, 148, 0.52);
+}
+
+/* Clear History: Warm Sunset Amber Glass (distinct from Factory Reset) */
+.btn-glass-warning {
+    color: #FFB347;
+    background: rgba(242, 113, 21, 0.12);
+    border: 1px solid rgba(242, 113, 21, 0.38);
+    box-shadow: inset 0 1px 0 rgba(255, 179, 71, 0.2);
+}
+
+.btn-glass-warning:hover:not(:disabled) {
+    color: #FFD18C;
+    background: rgba(242, 113, 21, 0.22);
+    border-color: rgba(255, 179, 71, 0.65);
+    box-shadow: 0 0 16px rgba(242, 113, 21, 0.25), inset 0 1px 0 rgba(255, 209, 140, 0.3);
+}
+
+/* Execute Reset: Deep Crimson-Magenta Glass (high-severity factory wipe) */
+.btn-glass-critical {
+    color: #FF6B8B;
+    background: linear-gradient(135deg, rgba(225, 29, 72, 0.22), rgba(159, 18, 57, 0.16));
+    border: 1px solid rgba(255, 77, 109, 0.5);
+    box-shadow: 0 0 14px rgba(225, 29, 72, 0.18), inset 0 1px 0 rgba(255, 133, 161, 0.25);
+}
+
+.btn-glass-critical:hover:not(:disabled) {
+    color: #FFE4EA;
+    background: linear-gradient(135deg, rgba(225, 29, 72, 0.38), rgba(159, 18, 57, 0.28));
+    border-color: rgba(255, 107, 139, 0.85);
+    box-shadow: 0 0 22px rgba(225, 29, 72, 0.38), inset 0 1px 0 rgba(255, 179, 198, 0.4);
+}
+
+[data-theme="light"] .btn-glass {
+    background: rgba(255, 255, 255, 0.72);
+    border-color: rgba(18, 19, 25, 0.25);
+    box-shadow: 0px 2px 12px rgba(18, 19, 25, 0.1);
+}
+
+/* Device Type Color Dots & Randomized MAC Pyramid Indicator */
+.device-name-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.legend-shape {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.circle-mobile {
+    background: #51A7F8;
+    box-shadow: 0 0 8px rgba(81, 167, 248, 0.7);
+}
+
+.circle-laptop {
+    background: #F27115;
+    box-shadow: 0 0 8px rgba(242, 113, 21, 0.7);
+}
+
+.circle-iot {
+    background: #A203E6;
+    box-shadow: 0 0 8px rgba(162, 3, 230, 0.7);
+}
+
+.circle-other {
+    background: linear-gradient(135deg, #F8E751 0%, #E60393 100%);
+    box-shadow: 0 0 8px rgba(230, 3, 147, 0.65);
+}
+
+.pyramid-randomized {
+    border-radius: 0;
+    width: 11px;
+    height: 10px;
+    background: linear-gradient(135deg, #ADD247 0%, #22E69B 100%);
+    clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
+    filter: drop-shadow(0 0 4px rgba(34, 230, 155, 0.8));
+}
+
+.trust-pill {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(81, 167, 248, 0.12);
+    color: var(--color-online);
+    border: 1px solid rgba(81, 167, 248, 0.35);
+}
+
+/* Network Map HUD (Top-Left Router Banner & Top-Right Legend) */
+.map-hud-banner {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    background: rgba(18, 19, 25, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-radius: 8px;
+    font-size: 12px;
+}
+
+.map-hud-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-pink);
+    box-shadow: 0 0 8px var(--color-pink);
+}
+
+.map-hud-edit-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: var(--color-text-primary);
+    border-radius: 4px;
+    padding: 4px 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color 0.2s, color 0.2s;
+}
+
+.map-hud-edit-btn:hover {
+    border-color: var(--color-pink);
+    color: var(--color-pink);
+}
+
+.map-hud-legend {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    background: rgba(18, 19, 25, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-radius: 8px;
+    font-size: 11px;
+}
+
+.map-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-text-primary);
+}
+
+/* Pinned 3D Router Label */
+.router-pin-marker {
+    position: absolute;
+    z-index: 12;
+    transform: translate(-50%, -100%);
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.router-pin-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    background: rgba(25, 27, 33, 0.85);
+    border: 1px solid rgba(234, 123, 148, 0.65);
+    box-shadow: 0 0 14px rgba(234, 123, 148, 0.4);
+    backdrop-filter: blur(10px);
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #ffffff;
+    white-space: nowrap;
+}
+
+.router-pin-stem {
+    width: 1.5px;
+    height: 14px;
+    background: linear-gradient(180deg, var(--color-pink), transparent);
+}
+
+/* Scanning / Empty State Overlay inside Network Map */
+.map-scan-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 14;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(8, 9, 12, 0.45);
+    backdrop-filter: blur(6px);
+    pointer-events: none;
+}
+
+.map-scan-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 20px 28px;
+    background: rgba(25, 27, 33, 0.82);
+    border: 1px solid rgba(234, 123, 148, 0.4);
+    box-shadow: 0 0 24px rgba(234, 123, 148, 0.2);
+    border-radius: 10px;
+    text-align: center;
+}
+
+.map-scan-spinner {
+    width: 24px;
+    height: 24px;
+    color: var(--color-pink);
+    animation: spinPulse 2.4s linear infinite;
+}
+
+@keyframes spinPulse {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.map-scan-title {
+    font-family: var(--font-heading);
+    font-size: 14px;
+}
+
+.map-scan-sub {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+
+/* Verify / Alias Modal */
+.aurelis-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(8, 9, 12, 0.72);
+    backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.aurelis-modal-card {
+    width: 100%;
+    max-width: 440px;
+    background: var(--color-bg-secondary);
+    border: 1px solid rgba(234, 123, 148, 0.45);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
+    border-radius: 10px;
+    padding: 24px;
+}
+
+.aurelis-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+/* Cohesive Diagnostic Results Card Typography */
+#ping-results-panel .metric-card {
+    padding: 16px 18px;
+}
+
+#ping-results-panel .metric-value {
+    font-size: 20px;
+    letter-spacing: 0.4px;
+    line-height: 1.3;
+    word-break: break-word;
+}
+
+#ping-results-panel #res-status {
+    font-size: 17px;
+    color: var(--color-online);
+}
+
+/* ==========================================
+   Brutalist Bell-Curve Scroll Progress Marker
+   ========================================== */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: #08090C;
+}
+
+::-webkit-scrollbar-thumb {
+    background: rgba(234, 123, 148, 0.32);
+    border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(234, 123, 148, 0.6);
+}
+
+.scroll-bell-marker {
+    position: fixed;
+    top: 0;
+    right: 6px;
+    /* Sits flush against the 6px scrollbar */
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+    user-select: none;
+    z-index: 950;
+    opacity: 0;
+    transform-origin: right center;
+    transition: opacity 0.28s ease;
+    will-change: transform, opacity;
+}
+
+.scroll-bell-marker.is-visible {
+    opacity: 1;
+}
+
+.scroll-bell-svg {
+    display: block;
+    overflow: visible;
+    filter: drop-shadow(0 0 7px rgba(255, 209, 220, 0.55)) drop-shadow(0 0 16px rgba(234, 123, 148, 0.35));
+    transform: scaleX(0.45);
+    transform-origin: right center;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease;
+}
+
+.scroll-bell-marker.is-visible .scroll-bell-svg {
+    transform: scaleX(1);
+}
+
+.scroll-bell-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 48px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(12, 13, 18, 0.9);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 209, 220, 0.78);
+    box-shadow: 0 0 16px rgba(234, 123, 148, 0.5),
+        inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    color: #FFE6ED;
+    text-shadow: 0 0 8px rgba(255, 209, 220, 0.7);
+    transform: translateX(8px);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.scroll-bell-marker.is-visible .scroll-bell-pill {
+    transform: translateX(0);
+}
+
+/* ==========================================
+   Brutalist Bell-Curve Scroll Progress Marker
+   ========================================== */
+html,
+body,
+.app-container,
+.main-content {
+    scrollbar-width: none;
+    /* Firefox */
+    -ms-overflow-style: none;
+    /* Legacy Edge */
+}
+
+::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+.scroll-bell-marker {
+    position: fixed;
+    top: 0;
+    right: 0;
+    /* Sits completely flush against the right screen edge */
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+    user-select: none;
+    z-index: 950;
+    opacity: 0;
+    transform-origin: right center;
+    transition: opacity 0.28s ease;
+    will-change: transform, opacity;
 }

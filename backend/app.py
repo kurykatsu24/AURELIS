@@ -4,7 +4,8 @@ from flask import Flask, jsonify
 from flask_cors import CORS
 from backend.feature_modules.network_discovery import get_local_network_info, discover_devices
 from backend.feature_modules.diagnostics import run_ping
-from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics
+from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry
+from backend.feature_modules.device_classifier import classify_device
 
 app = Flask(__name__)
 # Enable CORS for all routes so the standalone frontend can access the API
@@ -31,9 +32,7 @@ def run_scan_cycle():
         
         # 2. Gateway Health Ping (Provides lightweight latency/loss metrics for the Overview tab)
         net_info = get_local_network_info()
-        # Safely guess the gateway IP by replacing the CIDR suffix with .1 (e.g., 192.168.86.1)
-        gateway_ip = net_info.get("network_cidr", "192.168.1.0/24").split('/')[0]
-        gateway_ip = gateway_ip.rsplit('.', 1)[0] + '.1' 
+        gateway_ip = net_info.get("gateway_ip") or (net_info.get("network_cidr", "192.168.1.0/24").split('/')[0].rsplit('.', 1)[0] + '.1')
         
         ping_res = run_ping(gateway_ip, count=2) # Only 2 packets to prevent network strain
         log_ping(
@@ -67,7 +66,12 @@ def network_info():
     """Phase 2: Retrieve active outbound IP and CIDR subnet block."""
     try:
         info = get_local_network_info()
-        return jsonify({"success": True, "local_ip": info.get("local_ip"), "network_cidr": info.get("network_cidr")}), 200
+        return jsonify({
+            "success": True,
+            "local_ip": info.get("local_ip"),
+            "network_cidr": info.get("network_cidr"),
+            "gateway_ip": info.get("gateway_ip")
+        }), 200
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -87,16 +91,58 @@ def get_devices():
         threading.Thread(target=run_scan_cycle, daemon=True).start()
         is_scanning = True
         time.sleep(0.1) # Brief pause to allow the lock to engage
-        
+
+    net_info = get_local_network_info()
     with cache_lock:
         return jsonify({
             "success": True,
             "count": len(latest_scan_cache["devices"]),
             "devices": latest_scan_cache["devices"],
+            "gateway_ip": net_info.get("gateway_ip"),
             "last_scanned": latest_scan_cache["last_scanned"],
             "gateway_health": latest_scan_cache["gateway_health"],
             "is_scanning": latest_scan_cache["is_scanning"] or is_scanning
         }), 200
+
+@app.route('/api/devices/registry', methods=['POST'])
+def update_device_registry():
+    """Save custom alias, device type override, and trusted status for a MAC address."""
+    from flask import request
+    data = request.get_json() or {}
+    mac_address = (data.get("mac_address") or "").strip().lower()
+    if not mac_address:
+        return jsonify({"success": False, "error": "Missing mac_address"}), 400
+
+    custom_name = data.get("custom_name")
+    device_type = data.get("device_type")
+    is_trusted = bool(data.get("is_trusted", False))
+    raw_hostname = data.get("raw_hostname")
+
+    try:
+        upsert_device_registry(
+            mac_address=mac_address,
+            custom_name=custom_name,
+            device_type=device_type,
+            is_trusted=is_trusted,
+            last_hostname=raw_hostname if raw_hostname and raw_hostname != "Unknown" else None
+        )
+
+        # Update live in-memory scan cache immediately so UI refreshes without waiting for next sweep
+        with cache_lock:
+            for dev in latest_scan_cache["devices"]:
+                if dev.get("mac_address", "").lower() == mac_address:
+                    base_host = dev.get("raw_hostname") or dev.get("hostname", "Unknown")
+                    dev["custom_name"] = custom_name.strip() if custom_name and custom_name.strip() else None
+                    dev["hostname"] = dev["custom_name"] if dev["custom_name"] else base_host
+                    dev["is_trusted"] = is_trusted
+                    meta = classify_device(mac_address, base_host, dev["custom_name"], device_type)
+                    dev["device_type"] = meta["device_type"]
+                    dev["vendor"] = meta["vendor"]
+                    dev["is_randomized"] = meta["is_randomized"]
+
+        return jsonify({"success": True}), 200
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 @app.route('/api/diagnostics/ping', methods=['POST'])
 def diagnostic_ping():
@@ -215,14 +261,22 @@ def security_alerts():
         
         alerts = []
         
-        # 1. Unrecognized Devices Check
-        unknown_count = sum(1 for d in devices if d.get('hostname', 'Unknown') == 'Unknown')
-        if unknown_count > 0:
+        # 1. Unrecognized Devices Check (Excludes user-trusted or custom-named devices)
+        by_mac, _ = get_device_registry_map()
+        unverified_unknowns = []
+        for d in devices:
+            mac = (d.get('mac_address') or '').lower()
+            reg = by_mac.get(mac, {})
+            is_trusted = bool(reg.get('is_trusted')) or bool(reg.get('custom_name'))
+            if d.get('hostname', 'Unknown') == 'Unknown' and not is_trusted:
+                unverified_unknowns.append(d)
+
+        if unverified_unknowns:
             alerts.append({
                 "id": "SEC-001", "type": "warning", "icon": "shield-alert",
                 "title": "Unrecognized Devices on Network",
-                "message": f"Detected {unknown_count} device(s) with unresolved hostnames.",
-                "recommendation": "Review the Device Inventory and verify these MAC addresses belong to trusted personal hardware."
+                "message": f"Detected {len(unverified_unknowns)} unverified device(s) with unresolved hostnames.",
+                "recommendation": "Open Device Inventory (or click the Router pin in Network Map) and click the edit/trust icon next to any device to assign a recognizable name and mark trusted hardware."
             })
             
         # 2. Unreachable Hosts (Minimum Requirement)
@@ -282,6 +336,27 @@ def reports_statistics():
     try:
         stats = get_network_statistics()
         return jsonify({"success": True, "data": stats}), 200
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route('/api/reports/trend/<string:ip_address>', methods=['GET'])
+def reports_latency_trend_ip(ip_address):
+    """Phase 7: Fetch historical ping latencies for a specific target IP."""
+    from backend.database.db import get_ping_trend_for_ip
+    try:
+        pings = get_ping_trend_for_ip(ip_address, limit=25)
+        pings.reverse() # Oldest to newest for left-to-right charting
+        
+        labels = [p['timestamp'] for p in pings]
+        latency_data = [p['avg_latency_ms'] for p in pings]
+        loss_data = [p['packet_loss_percent'] for p in pings]
+        
+        return jsonify({
+            "success": True, 
+            "labels": labels,
+            "latency": latency_data,
+            "loss": loss_data
+        }), 200
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 

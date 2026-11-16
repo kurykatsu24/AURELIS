@@ -18,6 +18,17 @@ def init_db():
     with get_db_connection() as conn:
         with open(SCHEMA_PATH, 'r') as f:
             conn.executescript(f.read())
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS device_registry (
+                mac_address TEXT PRIMARY KEY,
+                custom_name TEXT,
+                device_type TEXT,
+                is_trusted INTEGER DEFAULT 0,
+                last_hostname TEXT,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.commit()
 
 def log_scan(devices):
     with get_db_connection() as conn:
@@ -112,15 +123,68 @@ def get_network_statistics():
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        # Aggregates ping data grouping by IP Address
+        
+        # Use a CTE (Common Table Expression) to only analyze the 50 most recent pings per IP
+        # This prevents ancient latency spikes from permanently ruining the Average Latency metric
         cursor.execute("""
+            WITH RecentPings AS (
+                SELECT ip_address, avg_latency_ms, packet_loss_percent,
+                       ROW_NUMBER() OVER(PARTITION BY ip_address ORDER BY timestamp DESC) as rn
+                FROM ping_logs
+            )
             SELECT ip_address, 
-                   COUNT(id) as total_tests,
+                   COUNT(*) as total_tests,
                    ROUND(AVG(avg_latency_ms), 2) as avg_latency, 
                    ROUND(MAX(avg_latency_ms), 2) as max_latency, 
                    ROUND(AVG(packet_loss_percent), 2) as avg_packet_loss 
-            FROM ping_logs 
+            FROM RecentPings 
+            WHERE rn <= 50
             GROUP BY ip_address
             ORDER BY avg_latency DESC
         """)
         return [dict(row) for row in cursor.fetchall()]
+
+def get_ping_trend_for_ip(ip_address, limit=20):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT timestamp, avg_latency_ms, packet_loss_percent 
+            FROM ping_logs 
+            WHERE ip_address = ? 
+            ORDER BY timestamp DESC 
+            LIMIT ?
+        """, (ip_address, limit))
+        return [dict(row) for row in cursor.fetchall()]
+
+def get_device_registry_map():
+    """Returns dict keyed by lowercase MAC address plus trusted hostname lookup."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT mac_address, custom_name, device_type, is_trusted, last_hostname FROM device_registry")
+        by_mac = {}
+        by_hostname = {}
+        for row in cursor.fetchall():
+            item = dict(row)
+            by_mac[item["mac_address"].lower()] = item
+            if item["is_trusted"] and item["last_hostname"] and item["last_hostname"] != "Unknown":
+                by_hostname[item["last_hostname"].lower()] = item
+        return by_mac, by_hostname
+
+
+def upsert_device_registry(mac_address, custom_name=None, device_type=None, is_trusted=False, last_hostname=None):
+    mac_clean = mac_address.strip().lower()
+    clean_alias = custom_name.strip() if custom_name and custom_name.strip() else None
+    clean_type = device_type if device_type and device_type != "auto" else None
+    with get_db_connection() as conn:
+        conn.execute("""
+            INSERT INTO device_registry (mac_address, custom_name, device_type, is_trusted, last_hostname, updated_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(mac_address) DO UPDATE SET
+                custom_name = excluded.custom_name,
+                device_type = excluded.device_type,
+                is_trusted = excluded.is_trusted,
+                last_hostname = COALESCE(excluded.last_hostname, device_registry.last_hostname),
+                updated_at = CURRENT_TIMESTAMP
+        """, (mac_clean, clean_alias, clean_type, 1 if is_trusted else 0, last_hostname))
+        conn.commit()

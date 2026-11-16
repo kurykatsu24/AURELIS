@@ -15,6 +15,7 @@
 
     <!-- Custom CSS -->
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/cursor-dither-fx.css">
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
@@ -29,6 +30,15 @@
 <body>
     <!-- Atmospheric animated background glow -->
     <div class="atmospheric-glow"></div>
+
+    <!-- Interactive Dithered Flow Path (Background) & Cursor Glow (Foreground) -->
+    <canvas id="aurelis-dither-canvas" aria-hidden="true"></canvas>
+    <div id="aurelis-cursor-glow" aria-hidden="true">
+        <svg width="24" height="26" viewBox="0 0 24 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M2 2L2 20.5L6.8 16.1L10.1 23.3L13.1 22.0L9.8 14.8L16.3 14.8L2 2Z" fill="var(--cursor-fill)"
+                stroke="var(--cursor-stroke)" stroke-width="0.8" stroke-linejoin="round" />
+        </svg>
+    </div>
 
     <!-- Top Navigation -->
     <header class="top-nav">
@@ -113,8 +123,7 @@
                         <p class="page-description">Monitor your local network, connected devices, and overall network
                             performance.</p>
                     </div>
-                    <button id="scan-network-btn" class="badge-demo"
-                        style="cursor: pointer; display: flex; align-items: center; gap: 8px; border: none;">
+                    <button id="scan-network-btn" class="btn-glass btn-glass-accent">
                         <i data-lucide="refresh-cw" id="scan-icon" style="width: 14px; height: 14px;"></i> Scan Network
                     </button>
                 </header>
@@ -238,6 +247,7 @@
                                         <th>MAC Address</th>
                                         <th>Timestamp</th>
                                         <th>Status</th>
+                                        <th style="text-align: right;">Verify</th>
                                     </tr>
                                 </thead>
                                 <tbody id="device-table-body">
@@ -272,6 +282,7 @@
                                     <th>MAC Address</th>
                                     <th>Timestamp</th>
                                     <th>Status</th>
+                                    <th style="text-align: right;">Verify</th>
                                 </tr>
                             </thead>
                             <tbody id="full-inventory-body">
@@ -298,9 +309,7 @@
                             class="panel-select"
                             style="flex: 1; min-width: 240px; padding: 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);"
                             value="192.168.86.1">
-                        <button id="run-ping-btn" class="badge-demo"
-                            style="cursor: pointer; padding: 10px 20px; border: none; background: var(--color-pink); color: var(--color-bg-main); font-weight: bold;">Run
-                            Ping Test</button>
+                        <button id="run-ping-btn" class="btn-glass btn-glass-accent">Run Ping Test</button>
                     </div>
                 </div>
 
@@ -336,34 +345,68 @@
                     </div>
                 </header>
                 <div class="panel chart-panel map-panel">
+                    <!-- Top-Left Router Connection Banner -->
+                    <div class="map-hud-banner" id="map-gateway-banner">
+                        <span class="map-hud-dot"></span>
+                        <span>All nodes connected to Router: <strong id="map-router-name">Detecting...</strong> <span
+                                id="map-router-ip" class="font-mono" style="opacity: 0.7;"></span></span>
+                        <button id="edit-router-btn" class="map-hud-edit-btn" title="Rename Router / Gateway">
+                            <i data-lucide="pencil" style="width: 12px; height: 12px;"></i>
+                        </button>
+                    </div>
+
+                    <!-- Top-Right Device Color-Coding Legend -->
+                    <div class="map-hud-legend" aria-label="Device Color Coding Legend">
+                        <div class="map-legend-item"><span class="legend-shape circle-mobile"></span> Phones &amp;
+                            Tablets</div>
+                        <div class="map-legend-item"><span class="legend-shape circle-laptop"></span> Laptops</div>
+                        <div class="map-legend-item"><span class="legend-shape circle-iot"></span> IoT / Smart</div>
+                        <div class="map-legend-item"><span class="legend-shape circle-other"></span> Other Devices</div>
+                        <div class="map-legend-item"><span class="legend-shape pyramid-randomized"></span> Randomized
+                            MAC</div>
+                    </div>
+
+                    <!-- Pinned 3D Router Marker (Positioned dynamically over Router cylinder) -->
+                    <div id="router-pin-marker" class="router-pin-marker" style="display: none;">
+                        <div class="router-pin-badge">
+                            <i data-lucide="map-pin" style="width: 13px; height: 13px; color: var(--color-pink);"></i>
+                            <span id="router-pin-title">Router</span>
+                        </div>
+                        <div class="router-pin-stem"></div>
+                    </div>
+
+                    <!-- Scanning / Empty State Overlay -->
+                    <div id="map-scan-overlay" class="map-scan-overlay">
+                        <div class="map-scan-card">
+                            <i data-lucide="radar" class="map-scan-spinner"></i>
+                            <div id="map-scan-title" class="map-scan-title">Scanning Network Topology...</div>
+                            <div id="map-scan-sub" class="map-scan-sub">Discovering connected nodes (0s)</div>
+                        </div>
+                    </div>
+
                     <!-- WebGL 3D Canvas -->
                     <canvas id="network-topology-canvas"></canvas>
 
-                    <!-- Tech Noir Hover Tooltip -->
-                    <div id="map-tooltip" class="map-tooltip">
-                        <!-- Injected dynamically by topology3d.js -->
-                    </div>
+                    <!-- Tech Noir Hover Tooltip (Client Nodes Only) -->
+                    <div id="map-tooltip" class="map-tooltip"></div>
                 </div>
             </section>
 
             <section id="history" class="page-section">
                 <header class="page-header">
                     <div>
-                        <h2 class="page-title">Network History</h2>
-                        <p class="page-description">Records of previous scans and network topology changes.</p>
+                        <h1>Network History</h1>
+                        <p class="subtitle">Records of previous scans and network topology changes.</p>
                     </div>
-                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                        <div class="badge-demo"
-                            style="display: flex; align-items: center; gap: 6px; background: rgba(0, 255, 128, 0.1); color: #00ff80; border: 1px solid rgba(0, 255, 128, 0.3);">
-                            <span class="status-dot online" style="width: 8px; height: 8px;"></span> Live Audit Stream
-                            Active
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: nowrap;">
+                        <div class="audit-stream-status" aria-label="Live Audit Stream Active">
+                            <span class="audit-pulse-dot"></span>
+                            <span>LIVE AUDIT STREAM</span>
                         </div>
-                        <button id="export-csv-btn" class="badge-demo"
-                            style="cursor: pointer; display: flex; align-items: center; gap: 6px; border: none; background: var(--color-pink); color: var(--color-bg-main); font-weight: bold;">
+                        <button id="export-csv-btn" class="btn-glass" style="white-space: nowrap;">
                             <i data-lucide="download" style="width: 14px; height: 14px;"></i> Export CSV
                         </button>
-                        <button id="clear-history-btn" class="badge-demo"
-                            style="cursor: pointer; display: flex; align-items: center; gap: 6px; border: 1px solid rgba(255, 60, 60, 0.4); background: rgba(255, 60, 60, 0.1); color: #ff6b6b;">
+                        <button id="clear-history-btn" class="btn-glass btn-glass-warning" style="white-space: nowrap;">
                             <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i> Clear History
                         </button>
                     </div>
@@ -419,17 +462,23 @@
                         <h2 class="page-title">Analytics & Reports</h2>
                         <p class="page-description">Network performance statistics and downloadable audit reports.</p>
                     </div>
-                    <button id="generate-report-btn" class="badge-demo"
-                        style="cursor: pointer; display: flex; align-items: center; gap: 8px; border: none; background: var(--color-pink); color: var(--color-bg-main); font-weight: bold; padding: 8px 16px;">
-                        <i data-lucide="file-text" style="width: 16px; height: 16px;"></i> Generate Full Report
+                    <button id="generate-report-btn" class="btn-glass btn-glass-accent">
+                        <i data-lucide="file-text" style="width: 15px; height: 15px;"></i> Generate Full Report
                     </button>
                 </header>
 
                 <div class="dashboard-grid">
-                    <!-- Charts Column (Matches your reference image style) -->
+                    <!-- Charts Column -->
                     <div style="grid-column: 1 / 2; display: flex; flex-direction: column; gap: 24px;">
                         <div class="panel">
-                            <h3 class="panel-title" style="margin-bottom: 16px;">Average Latency Trend (ms)</h3>
+                            <div
+                                style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 16px;">
+                                <h3 class="panel-title" style="margin: 0; white-space: nowrap;">Target Latency Trend
+                                    (ms)</h3>
+                                <span id="trend-target-label" class="font-mono"
+                                    style="font-size: 10px; color: var(--color-text-secondary); opacity: 0.8;">(Select
+                                    target to view)</span>
+                            </div>
                             <div style="height: 250px; position: relative;">
                                 <canvas id="latency-trend-chart"></canvas>
                             </div>
@@ -444,7 +493,10 @@
 
                     <!-- Statistics Data Table Column -->
                     <div class="panel" style="grid-column: 2 / 3;">
-                        <h3 class="panel-title" style="margin-bottom: 16px;">Host Performance Statistics</h3>
+                        <h3 class="panel-title" style="margin-bottom: 4px;">Host Performance Statistics</h3>
+                        <p style="font-size: 11px; color: var(--color-text-secondary); margin-bottom: 16px;">All-time
+                            historical averages across manual and automated diagnostics. Click a row to view its
+                            timeline.</p>
                         <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
                             <table class="data-table">
                                 <thead>
@@ -473,8 +525,7 @@
                         <h2 class="page-title">Security Recommendations</h2>
                         <p class="page-description">Automated threat modeling and network health observations.</p>
                     </div>
-                    <button id="refresh-security-btn" class="badge-demo"
-                        style="cursor: pointer; display: flex; align-items: center; gap: 8px; border: none; background: var(--color-pink); color: var(--color-bg-main); font-weight: bold;">
+                    <button id="refresh-security-btn" class="btn-glass btn-glass-accent">
                         <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i> Run Security Audit
                     </button>
                 </header>
@@ -525,10 +576,10 @@
                                 style="display: block; margin-bottom: 8px; font-size: 13px; color: var(--color-text-secondary);">Rest
                                 Interval Between Scans</label>
                             <select id="setting-interval" class="panel-select" style="width: 100%; padding: 10px;">
-                                <option value="15000">Aggressive (Every 15 Seconds Rest)</option>
-                                <option value="30000">Balanced (Every 30 Seconds Rest)</option>
-                                <option value="60000">Relaxed (Every 60 Seconds Rest)</option>
-                                <option value="0">Manual Scan</option>
+                                <option value="0">Aggressive (0 Seconds Rest)</option>
+                                <option value="15000">Balanced (15 Seconds Rest)</option>
+                                <option value="30000">Relaxed (30 Seconds Rest)</option>
+                                <option value="-1">Manual Scan</option>
                             </select>
                             <p style="font-size: 11px; color: var(--color-text-secondary); margin-top: 8px;">Controls
                                 the cooldown period between physical network sweeps. Sweeps take ~20s.</p>
@@ -548,9 +599,8 @@
                                     database history, ping diagnostics, and local browser preferences. This cannot be
                                     undone.</span>
                             </div>
-                            <button id="factory-reset-btn" class="badge-demo"
-                                style="cursor: pointer; background: #ff3c3c; color: #fff; border: none; padding: 8px 16px; font-weight: bold;">
-                                Execute Reset
+                            <button id="factory-reset-btn" class="btn-glass btn-glass-critical">
+                                <i data-lucide="rotate-ccw" style="width: 14px; height: 14px;"></i> Execute Reset
                             </button>
                         </div>
                     </div>
@@ -560,9 +610,82 @@
         </main>
     </div>
 
+    <!-- Device Alias & Trust Verification Modal -->
+    <div id="device-verify-modal" class="aurelis-modal-backdrop" style="display: none;">
+        <div class="aurelis-modal-card">
+            <div class="aurelis-modal-header">
+                <h3>Verify &amp; Label Hardware</h3>
+                <button type="button" id="close-verify-modal" class="map-hud-edit-btn" aria-label="Close">
+                    <i data-lucide="x" style="width: 16px; height: 16px;"></i>
+                </button>
+            </div>
+            <p id="verify-modal-meta" class="font-mono"
+                style="font-size: 11px; color: var(--color-text-secondary); margin-bottom: 16px;"></p>
+
+            <label
+                style="display: block; font-size: 12px; margin-bottom: 6px; color: var(--color-text-secondary);">Custom
+                Name / Router Label</label>
+            <input type="text" id="verify-custom-name" class="panel-select"
+                style="width: 100%; padding: 10px 12px; margin-bottom: 14px;"
+                placeholder="e.g., Living Room Wi-Fi Router, Kurt's Laptop">
+
+            <label
+                style="display: block; font-size: 12px; margin-bottom: 6px; color: var(--color-text-secondary);">Device
+                Category (Node Shape &amp; Color)</label>
+            <select id="verify-device-type" class="panel-select"
+                style="width: 100%; padding: 10px 12px; margin-bottom: 16px;">
+                <option value="auto">Auto-Detect (Fingerprint)</option>
+                <option value="mobile">Phone / Tablet (Blue Cube)</option>
+                <option value="laptop">Laptop / PC (Orange Cube)</option>
+                <option value="iot">IoT / Smart Appliance (Purple Cube)</option>
+                <option value="other">Other Device (Yellow/Pink Cube)</option>
+                <option value="randomized">Private / Randomized MAC (Green-Aqua Pyramid)</option>
+            </select>
+
+            <label
+                style="display: flex; align-items: center; gap: 10px; font-size: 13px; margin-bottom: 20px; cursor: pointer;">
+                <input type="checkbox" id="verify-is-trusted"
+                    style="accent-color: var(--color-pink); width: 16px; height: 16px;">
+                <span>Mark as Trusted Hardware (Resolves SEC-001 alerts)</span>
+            </label>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" id="cancel-verify-btn" class="btn-glass">Cancel</button>
+                <button type="button" id="save-verify-btn" class="btn-glass btn-glass-accent">Save &amp; Verify</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Brutalist Bell-Curve Scrollbar Point Marker -->
+    <div id="scroll-bell-marker" class="scroll-bell-marker" aria-hidden="true">
+        <div class="scroll-bell-pill">
+            <span id="scroll-bell-pct">00%</span>
+        </div>
+        <svg class="scroll-bell-svg" width="32" height="110" viewBox="0 0 32 110" fill="none"
+            xmlns="http://www.w3.org/2000/svg">
+            <defs>
+                <linearGradient id="bellCurveFill" x1="4" y1="55" x2="32" y2="55" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#EA7B94" stop-opacity="0.65" />
+                    <stop offset="55%" stop-color="#9E2A47" stop-opacity="0.32" />
+                    <stop offset="100%" stop-color="#08090C" stop-opacity="0.0" />
+                </linearGradient>
+            </defs>
+            <!-- Translucent crimson interior fill -->
+            <path d="M 32 8 C 32 30, 5 38, 5 55 C 5 72, 32 80, 32 102 L 32 8 Z" fill="url(#bellCurveFill)" />
+            <!-- Glowing pale-pink bell curve outline attached to scrollbar edge -->
+            <path d="M 32 8 C 32 30, 5 38, 5 55 C 5 72, 32 80, 32 102" stroke="#FFD1DC" stroke-width="2.5"
+                stroke-linecap="round" />
+        </svg>
+    </div>
+
+
+
     <!-- Scripts -->
     <script src="js/topology3d.js"></script>
     <script src="js/main.js"></script>
+    <script src="js/cursor-dither-fx.js"></script>
+
+
 </body>
 
 </html>
