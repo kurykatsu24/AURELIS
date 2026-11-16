@@ -1347,3 +1347,159 @@ body,
     transition: opacity 0.28s ease;
     will-change: transform, opacity;
 }
+
+/* ==========================================
+   TCP Port Scanner & Security Score Styling
+   ========================================== */
+.security-score-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 8px;
+    background: rgba(81, 167, 248, 0.08);
+    border: 1px solid rgba(81, 167, 248, 0.32);
+    font-family: 'Space Mono', monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.5px;
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.risk-pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-family: 'Space Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.risk-high {
+    background: rgba(255, 77, 109, 0.16);
+    color: #FF6B8B;
+    border: 1px solid rgba(255, 77, 109, 0.45);
+}
+
+.risk-medium {
+    background: rgba(242, 113, 21, 0.16);
+    color: #FFB347;
+    border: 1px solid rgba(242, 113, 21, 0.45);
+}
+
+.risk-low {
+    background: rgba(81, 167, 248, 0.14);
+    color: #51A7F8;
+    border: 1px solid rgba(81, 167, 248, 0.35);
+}
+
+/* ==========================================
+   Diagnostics Context Pill & Custom IP Picker
+   ========================================== */
+.diag-context-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: rgba(234, 123, 148, 0.08);
+    border: 1px solid rgba(234, 123, 148, 0.28);
+    color: var(--color-pink);
+    font-size: 11px;
+    letter-spacing: 0.3px;
+}
+
+.ip-selector-wrap {
+    position: relative;
+}
+
+.ip-selector-toggle {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    border-radius: 4px;
+    transition: color 0.15s ease, background 0.15s ease;
+}
+
+.ip-selector-toggle:hover {
+    color: var(--color-pink);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.ip-dropdown-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    max-height: 250px;
+    overflow-y: auto;
+    background: rgba(16, 18, 24, 0.97);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(234, 123, 148, 0.35);
+    border-radius: 8px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+    z-index: 600;
+    display: none;
+    padding: 4px;
+}
+
+.ip-dropdown-menu.is-open {
+    display: block;
+}
+
+.ip-dropdown-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.ip-dropdown-item:hover {
+    background: rgba(234, 123, 148, 0.14);
+}
+
+.ip-dropdown-host {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--color-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ip-dropdown-meta {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--color-text-secondary);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.ip-gw-tag {
+    font-family: 'Space Mono', monospace;
+    font-size: 9.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(234, 123, 148, 0.18);
+    color: var(--color-pink);
+    border: 1px solid rgba(234, 123, 148, 0.4);
+}

@@ -302,18 +302,39 @@
                     </div>
                 </header>
 
+                <!-- Targeted Ping Test (ICMP Echo Diagnostics) -->
                 <div class="panel" style="margin-bottom: 24px;">
-                    <h3 class="panel-title" style="margin-bottom: 16px;">Targeted Ping Test</h3>
+                    <div
+                        style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                        <div>
+                            <h3 class="panel-title" style="margin-bottom: 6px;">Targeted Ping Test</h3>
+                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 0;">
+                                Send ICMP Echo packets to verify host reachability, measure round-trip latency (ms),
+                                and detect packet loss.
+                            </p>
+                        </div>
+                        <div class="diag-context-pill font-mono" id="ping-gateway-context">
+                            Currently connected to: Detecting gateway...
+                        </div>
+                    </div>
+
                     <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-                        <input type="text" id="ping-target-input" placeholder="Enter IP (e.g. 192.168.86.1)"
-                            class="panel-select"
-                            style="flex: 1; min-width: 240px; padding: 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);"
-                            value="192.168.86.1">
+                        <div class="ip-selector-wrap" style="flex: 1; min-width: 240px;">
+                            <input type="text" id="ping-target-input" autocomplete="off"
+                                placeholder="Select or enter target IP (defaults to active gateway)"
+                                class="panel-select"
+                                style="width: 100%; padding: 10px 38px 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);">
+                            <button type="button" class="ip-selector-toggle" data-for="ping-target-input"
+                                aria-label="Show discovered devices">
+                                <i data-lucide="chevron-down" style="width: 15px; height: 15px;"></i>
+                            </button>
+                            <div class="ip-dropdown-menu" id="ping-ip-dropdown"></div>
+                        </div>
                         <button id="run-ping-btn" class="btn-glass btn-glass-accent">Run Ping Test</button>
                     </div>
                 </div>
 
-                <div class="panel" id="ping-results-panel" style="display: none;">
+                <div class="panel" id="ping-results-panel" style="display: none; margin-bottom: 24px;">
                     <h3 class="panel-title" style="margin-bottom: 16px;">Diagnostic Results</h3>
                     <div class="metrics-grid" style="margin-bottom: 0;">
                         <div class="metric-card">
@@ -331,6 +352,61 @@
                         <div class="metric-card">
                             <h4 class="metric-title">Received</h4>
                             <div class="metric-value" id="res-received">--</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TCP Port & Service Scanner (OSI Layer 4 Audit) -->
+                <div class="panel">
+                    <h3 class="panel-title" style="margin-bottom: 6px;">TCP Port &amp; Service Scanner</h3>
+                    <p style="font-size: 12px; color: var(--color-text-secondary); margin-bottom: 16px;">
+                        Probe open TCP ports, service banners, and exposure risk on any host.
+                    </p>
+
+                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                        <div class="ip-selector-wrap" style="flex: 1; min-width: 220px;">
+                            <input type="text" id="port-target-input" autocomplete="off"
+                                placeholder="Select or enter target IP (e.g. 192.168.86.1)" class="panel-select"
+                                style="width: 100%; padding: 10px 38px 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);">
+                            <button type="button" class="ip-selector-toggle" data-for="port-target-input"
+                                aria-label="Show discovered devices">
+                                <i data-lucide="chevron-down" style="width: 15px; height: 15px;"></i>
+                            </button>
+                            <div class="ip-dropdown-menu" id="port-ip-dropdown"></div>
+                        </div>
+                        <select id="port-scan-mode" class="panel-select"
+                            style="width: auto; min-width: 220px; padding: 10px 14px;">
+                            <option value="common">Quick Audit (17 Common Ports)</option>
+                            <option value="extended">Deep Scan (Ports 1 – 1024)</option>
+                        </select>
+                        <button id="run-port-scan-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="radar" style="width: 14px; height: 14px;"></i> Scan Ports
+                        </button>
+                    </div>
+
+                    <div id="port-results-panel" style="display: none; margin-top: 22px;">
+                        <div style="display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 16px; font-size: 12px;"
+                            class="font-mono">
+                            <span>OPEN PORTS: <strong id="port-res-open"
+                                    style="color: var(--color-online);">0</strong></span>
+                            <span>HIGH RISK: <strong id="port-res-high" style="color: #FF6B8B;">0</strong></span>
+                            <span>SCANNED: <strong id="port-res-total">0</strong></span>
+                            <span style="opacity: 0.7;">TIME: <strong id="port-res-time">0 ms</strong></span>
+                        </div>
+
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Port</th>
+                                        <th>Service</th>
+                                        <th>Risk</th>
+                                        <th>Banner / Signature</th>
+                                        <th>Security Note</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="port-results-body"></tbody>
+                            </table>
                         </div>
                     </div>
                 </div>
@@ -522,12 +598,17 @@
             <section id="security" class="page-section">
                 <header class="page-header">
                     <div>
-                        <h2 class="page-title">Security Recommendations</h2>
-                        <p class="page-description">Automated threat modeling and network health observations.</p>
+                        <h1>Security Recommendations</h1>
+                        <p class="subtitle">Live port auditing, ARP integrity checks, and threat observations.</p>
                     </div>
-                    <button id="refresh-security-btn" class="btn-glass btn-glass-accent">
-                        <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i> Run Security Audit
-                    </button>
+                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: nowrap;">
+                        <div id="security-score-badge" class="security-score-badge">
+                            POSTURE SCORE: <strong id="security-score-val">--</strong>/100
+                        </div>
+                        <button id="refresh-security-btn" class="btn-glass">
+                            <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i> Run Security Audit
+                        </button>
+                    </div>
                 </header>
 
                 <div class="panel" style="background: transparent; border: none; padding: 0;">

@@ -149,9 +149,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.success) {
                 window.aurelisLocalIp = data.local_ip;
                 window.aurelisGatewayIp = data.gateway_ip || null;
+                window.aurelisSubnet = data.network_cidr || '';
                 ipDisplay.textContent = `SUBNET: ${data.network_cidr} (HOST: ${data.local_ip})`;
                 statusText.textContent = "Network Monitoring Active";
                 statusDot.className = "status-dot online";
+                syncDiagnosticsGatewayContext();
             } else {
                 throw new Error(data.error);
             }
@@ -471,6 +473,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Sort devices in reverse chronological order (newest connections first)
         const allDevices = Array.from(deviceTracker.values()).sort((a, b) => b.firstSeen - a.firstSeen);
 
+        // Keep Diagnostics Gateway label & default Ping IP synced with active network
+        syncDiagnosticsGatewayContext();
+
         // Render Overview Preview (Strictly capped at 10 items) using keyed reconciliation
         if (deviceTableBody) {
             updateDeviceTable(deviceTableBody, allDevices.slice(0, 10));
@@ -787,6 +792,141 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // ==========================================
+    // Active Gateway Sync & Custom IP Selectors
+    // ==========================================
+    let lastSyncedGatewayIp = null;
+
+    function syncDiagnosticsGatewayContext() {
+        const allDevices = Array.from(deviceTracker.values());
+        const gwDevice = window.findGatewayDevice ? window.findGatewayDevice(allDevices) : null;
+        const activeGwIp = window.aurelisGatewayIp || gwDevice?.ip_address || '';
+        const gwName = (gwDevice && gwDevice.hostname && gwDevice.hostname !== 'Unknown')
+            ? gwDevice.hostname
+            : 'Active Router / Hotspot';
+
+        const contextEl = document.getElementById('ping-gateway-context');
+        if (contextEl) {
+            if (activeGwIp) {
+                const subnetNote = window.aurelisSubnet ? ` • ${window.aurelisSubnet}` : '';
+                contextEl.textContent = `Currently connected to: ${gwName} (${activeGwIp})${subnetNote}`;
+            } else {
+                contextEl.textContent = 'Currently connected to: Detecting gateway...';
+            }
+        }
+
+        // Auto-populate Ping input whenever the network gateway changes (e.g. Wi-Fi <-> Hotspot)
+        const pingField = document.getElementById('ping-target-input');
+        if (pingField && activeGwIp && activeGwIp !== lastSyncedGatewayIp) {
+            pingField.value = activeGwIp;
+            lastSyncedGatewayIp = activeGwIp;
+        }
+    }
+
+    function initCustomIpDropdowns() {
+        const pairs = [
+            { inputId: 'ping-target-input', menuId: 'ping-ip-dropdown' },
+            { inputId: 'port-target-input', menuId: 'port-ip-dropdown' }
+        ];
+
+        function closeAllMenus(exceptMenu = null) {
+            pairs.forEach(({ menuId }) => {
+                const m = document.getElementById(menuId);
+                if (m && m !== exceptMenu) m.classList.remove('is-open');
+            });
+        }
+
+        pairs.forEach(({ inputId, menuId }) => {
+            const input = document.getElementById(inputId);
+            const menu = document.getElementById(menuId);
+            const toggle = document.querySelector(`.ip-selector-toggle[data-for="${inputId}"]`);
+            if (!input || !menu) return;
+
+            function renderMenuItems(filterText = '') {
+                const query = filterText.trim().toLowerCase();
+                const allDevices = Array.from(deviceTracker.values()).sort((a, b) => {
+                    const aIsGw = a.ip_address === window.aurelisGatewayIp ? -1 : 0;
+                    const bIsGw = b.ip_address === window.aurelisGatewayIp ? -1 : 0;
+                    if (aIsGw !== bIsGw) return aIsGw - bIsGw;
+                    return b.firstSeen - a.firstSeen;
+                });
+
+                const filtered = query
+                    ? allDevices.filter(d =>
+                        d.ip_address.toLowerCase().includes(query) ||
+                        (d.hostname || '').toLowerCase().includes(query) ||
+                        (d.mac_address || '').toLowerCase().includes(query)
+                    )
+                    : allDevices;
+
+                if (filtered.length === 0) {
+                    menu.innerHTML = `<div style="padding: 10px 12px; font-size: 11.5px; opacity: 0.6;">No matching discovered hosts — type any custom IP to scan.</div>`;
+                    return;
+                }
+
+                menu.innerHTML = filtered.map(d => {
+                    const isGw = d.ip_address === window.aurelisGatewayIp;
+                    const shapeClass = getDeviceShapeClass(d.device_type);
+                    const gwBadge = isGw ? `<span class="ip-gw-tag">GATEWAY</span>` : '';
+                    return `
+                        <div class="ip-dropdown-item" data-ip="${d.ip_address}">
+                            <div class="ip-dropdown-host">
+                                <span class="legend-shape ${shapeClass}"></span>
+                                <span>${d.hostname || 'Unknown'}</span>
+                                ${gwBadge}
+                            </div>
+                            <div class="ip-dropdown-meta">
+                                <strong style="color: var(--color-text-primary);">${d.ip_address}</strong><br>
+                                <span style="opacity: 0.65;">${d.mac_address}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                menu.querySelectorAll('.ip-dropdown-item').forEach(item => {
+                    item.addEventListener('mousedown', (e) => {
+                        e.preventDefault(); // Prevent input blur before selection completes
+                        input.value = item.getAttribute('data-ip');
+                        menu.classList.remove('is-open');
+                    });
+                });
+            }
+
+            input.addEventListener('focus', () => {
+                closeAllMenus(menu);
+                renderMenuItems('');
+                menu.classList.add('is-open');
+            });
+
+            input.addEventListener('input', () => {
+                renderMenuItems(input.value);
+                menu.classList.add('is-open');
+            });
+
+            if (toggle) {
+                toggle.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const willOpen = !menu.classList.contains('is-open');
+                    closeAllMenus();
+                    if (willOpen) {
+                        renderMenuItems('');
+                        menu.classList.add('is-open');
+                        input.focus();
+                    }
+                });
+            }
+        });
+
+        document.addEventListener('mousedown', (e) => {
+            if (!e.target.closest('.ip-selector-wrap')) {
+                closeAllMenus();
+            }
+        });
+    }
+
+    initCustomIpDropdowns();
+
     // Targeted Ping Execution (Syncs results back to Tracker)
     const runPingBtn = document.getElementById('run-ping-btn');
     const pingInput = document.getElementById('ping-target-input');
@@ -847,6 +987,74 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 runPingBtn.disabled = false;
                 runPingBtn.textContent = "Run Ping Test";
+            }
+        });
+    }
+
+    // Targeted TCP Port & Service Scanner
+    const runPortScanBtn = document.getElementById('run-port-scan-btn');
+    const portTargetInput = document.getElementById('port-target-input');
+    const portScanMode = document.getElementById('port-scan-mode');
+    const portResultsPanel = document.getElementById('port-results-panel');
+    const portResultsBody = document.getElementById('port-results-body');
+
+    if (runPortScanBtn) {
+        runPortScanBtn.addEventListener('click', async () => {
+            const ip = portTargetInput?.value.trim();
+            if (!ip) {
+                alert("Please enter or select a target IP address.");
+                return;
+            }
+
+            runPortScanBtn.disabled = true;
+            runPortScanBtn.innerHTML = `<i data-lucide="radar" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Scanning...`;
+            lucide.createIcons();
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/diagnostics/ports`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        ip_address: ip,
+                        mode: portScanMode ? portScanMode.value : 'common'
+                    })
+                });
+                const result = await res.json();
+
+                if (result.success) {
+                    const data = result.data;
+                    portResultsPanel.style.display = 'block';
+                    document.getElementById('port-res-open').textContent = data.open_count;
+                    document.getElementById('port-res-high').textContent = data.high_risk_count;
+                    document.getElementById('port-res-total').textContent = data.scanned_count;
+                    document.getElementById('port-res-time').textContent = `${data.scan_duration_ms} ms`;
+
+                    portResultsBody.innerHTML = '';
+                    if (data.open_ports.length === 0) {
+                        portResultsBody.innerHTML = `<tr><td colspan="5" style="text-align: center; opacity: 0.65;">No open TCP ports detected in this scan range.</td></tr>`;
+                    } else {
+                        data.open_ports.forEach(item => {
+                            const tr = document.createElement('tr');
+                            tr.innerHTML = `
+                                <td class="font-mono"><strong>${item.port}</strong>/${item.protocol}</td>
+                                <td class="font-mono">${item.service}</td>
+                                <td><span class="risk-pill risk-${item.risk}">${item.risk}</span></td>
+                                <td class="font-mono" style="opacity: 0.8;">${item.banner}</td>
+                                <td style="opacity: 0.85;">${item.note}</td>
+                            `;
+                            portResultsBody.appendChild(tr);
+                        });
+                    }
+                } else {
+                    alert("Port scan error: " + result.error);
+                }
+            } catch (err) {
+                console.error("Port scan failed:", err);
+                alert("Failed to connect to Flask port scanner backend.");
+            } finally {
+                runPortScanBtn.disabled = false;
+                runPortScanBtn.innerHTML = `<i data-lucide="radar" style="width: 14px; height: 14px;"></i> Scan Ports`;
+                lucide.createIcons();
             }
         });
     }
@@ -1012,7 +1220,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     securityAlertsContainer.appendChild(card);
                 });
                 lucide.createIcons();
+
+                const scoreValEl = document.getElementById('security-score-val');
+                const scoreBadgeEl = document.getElementById('security-score-badge');
+                if (scoreValEl && typeof data.score === 'number') {
+                    scoreValEl.textContent = data.score;
+                    if (scoreBadgeEl) {
+                        const color = data.score >= 80 ? '#51A7F8' : data.score >= 55 ? '#FFB347' : '#FF6B8B';
+                        scoreValEl.style.color = color;
+                        scoreBadgeEl.style.borderColor = color;
+                    }
+                }
             }
+
         } catch (error) {
             console.error("Failed to fetch security alerts:", error);
             securityAlertsContainer.innerHTML = `<div class="panel" style="color: #ff3c3c;">Failed to connect to Security Engine.</div>`;
