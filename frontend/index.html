@@ -15,6 +15,7 @@
 
     <!-- Custom CSS -->
     <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/cursor-dither-fx.css">
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
@@ -29,6 +30,15 @@
 <body>
     <!-- Atmospheric animated background glow -->
     <div class="atmospheric-glow"></div>
+
+    <!-- Interactive Dithered Flow Path (Background) & Cursor Glow (Foreground) -->
+    <canvas id="aurelis-dither-canvas" aria-hidden="true"></canvas>
+    <div id="aurelis-cursor-glow" aria-hidden="true">
+        <svg width="24" height="26" viewBox="0 0 24 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M2 2L2 20.5L6.8 16.1L10.1 23.3L13.1 22.0L9.8 14.8L16.3 14.8L2 2Z" fill="var(--cursor-fill)"
+                stroke="var(--cursor-stroke)" stroke-width="0.8" stroke-linejoin="round" />
+        </svg>
+    </div>
 
     <!-- Top Navigation -->
     <header class="top-nav">
@@ -573,6 +583,7 @@
     <!-- Scripts -->
     <script src="js/topology3d.js"></script>
     <script src="js/main.js"></script>
+    <script src="js/cursor-dither-fx.js"></script>
 </body>
 
 </html>

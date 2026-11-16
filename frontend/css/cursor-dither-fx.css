@@ -1,0 +1,98 @@
+/* ==========================================================================
+   AURELIS - Dual-Layer Dithered Flow Path & Cursor Micro-Interaction Glow
+   ========================================================================== */
+
+:root {
+    /* Dither Controls (Dark Mode / Default) */
+    --dither-color: #ffc9d6;
+    --dither-max-opacity: 0.35;
+    --dither-blend-mode: hard-light;
+
+    /* Cursor Arrow & Silhouette Glow Controls */
+    --cursor-fill: #EAE8E6;
+    --cursor-stroke: #742c3d;
+    --cursor-glow-inner: rgba(255, 255, 255, 0.72);
+    --cursor-glow-outer: rgba(234, 123, 148, 0.52);
+    --cursor-glow-hover: rgba(234, 123, 148, 0.85);
+}
+
+[data-theme="light"] {
+    /* Dither Controls (Light Mode) */
+    --dither-color: #bd415e;
+    --dither-max-opacity: 0.55;
+    --dither-blend-mode: multiply;
+
+    --cursor-fill: #FFFFFF;
+    --cursor-stroke: #121319;
+    --cursor-glow-inner: rgba(234, 123, 148, 0.55);
+    --cursor-glow-outer: rgba(234, 123, 148, 0.3);
+}
+
+/* Hide OS cursor on fine-pointer desktops once custom cursor is active */
+@media (hover: hover) and (pointer: fine) {
+
+    html.has-custom-cursor,
+    html.has-custom-cursor * {
+        cursor: none !important;
+    }
+}
+
+/* Layer 1: Background Irregular Dithered Flow Path (Behind Cards & Sidebar) */
+#aurelis-dither-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 0;
+    pointer-events: none;
+    mix-blend-mode: var(--dither-blend-mode);
+    opacity: 0;
+    transition: opacity 0.45s ease;
+}
+
+#aurelis-dither-canvas.is-active {
+    opacity: 1;
+}
+
+/* Layer 2: Foreground Glowing Cursor Arrow (Above All UI Cards, Panels & Nav) */
+#aurelis-cursor-glow {
+    position: fixed;
+    top: 0;
+    left: 0;
+    margin-left: -2px;
+    /* Aligns SVG tip (2,2) pixel-exact to OS click point */
+    margin-top: -2px;
+    z-index: 99999;
+    pointer-events: none;
+    opacity: 0;
+    will-change: transform, opacity;
+    transition: opacity 0.2s ease;
+}
+
+#aurelis-cursor-glow svg {
+    display: block;
+    overflow: visible;
+    filter:
+        drop-shadow(0 0 4px var(--cursor-glow-inner)) drop-shadow(0 0 12px var(--cursor-glow-outer));
+    transition: transform 0.15s ease, filter 0.2s ease;
+}
+
+/* Subtle glow boost when hovering interactive buttons, links, or nav items */
+#aurelis-cursor-glow.is-hovering svg {
+    transform: scale(1.06);
+    filter:
+        drop-shadow(0 0 6px var(--cursor-glow-inner)) drop-shadow(0 0 16px var(--cursor-glow-hover));
+}
+
+#aurelis-cursor-glow.is-active {
+    opacity: 1;
+}
+
+/* Disable on touch-only devices */
+@media (hover: none) and (pointer: coarse) {
+
+    #aurelis-dither-canvas,
+    #aurelis-cursor-glow {
+        display: none;
+    }
+}

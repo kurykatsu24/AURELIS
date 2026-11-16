@@ -266,6 +266,8 @@ h5 {
     display: flex;
     margin-top: var(--nav-height);
     min-height: calc(100vh - var(--nav-height));
+    position: relative;
+    z-index: 1;
 }
 
 .sidebar {
@@ -281,6 +283,7 @@ h5 {
     flex-direction: column;
     gap: 32px;
     position: fixed;
+    z-index: 20;
     height: calc(100vh - var(--nav-height));
     overflow-y: auto;
 }

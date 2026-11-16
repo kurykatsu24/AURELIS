@@ -87,7 +87,7 @@ class Topology3D {
 
         // Custom material to mimic the Figma pink gradient
         const material = new THREE.MeshPhongMaterial({
-            color: 0xEA7B94,
+            color: 0xEA7B95,
             emissive: 0xCE3E5E,
             emissiveIntensity: 0.4,
             shininess: 100
