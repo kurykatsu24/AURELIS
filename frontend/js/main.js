@@ -147,6 +147,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
 
             if (data.success) {
+                window.aurelisLocalIp = data.local_ip;
+                window.aurelisGatewayIp = data.gateway_ip || null;
                 ipDisplay.textContent = `SUBNET: ${data.network_cidr} (HOST: ${data.local_ip})`;
                 statusText.textContent = "Network Monitoring Active";
                 statusDot.className = "status-dot online";
@@ -162,16 +164,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const lastScanEl = document.querySelector('.last-scan span');
             if (lastScanEl) lastScanEl.textContent = "Connection Lost";
         }
-
-        window.findGatewayDevice = function (devices) {
-            if (!devices || devices.length === 0) return null;
-            if (window.aurelisGatewayIp) {
-                const exact = devices.find(d => d.ip_address === window.aurelisGatewayIp);
-                if (exact) return exact;
-            }
-            return devices.find(d => d.ip_address.endsWith('.1') || d.ip_address.endsWith('.254')) || null;
-        };
     }
+
+    window.findGatewayDevice = function (devices) {
+        if (!devices || devices.length === 0) return null;
+        if (window.aurelisGatewayIp) {
+            const exact = devices.find(d => d.ip_address === window.aurelisGatewayIp);
+            if (exact) return exact;
+        }
+        return devices.find(d => d.ip_address.endsWith('.1') || d.ip_address.endsWith('.254')) || null;
+    };
 
     // Persistent State Tracker & UI Rendering Engine
     const deviceTracker = new Map(); // Tracks devices by MAC Address across multiple scans
@@ -780,8 +782,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Pause / Resume polling dynamically based on Page Visibility API
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-            pollNetworkState();
+        if (!document.hidden && !isCurrentlyScanning) {
+            fetchAndSyncNetworkState(false);
         }
     });
 
@@ -1382,7 +1384,8 @@ document.addEventListener('DOMContentLoaded', () => {
         intervalSelect.addEventListener('change', (e) => {
             const newInterval = e.target.value;
             localStorage.setItem('aurelis-scan-interval', newInterval);
-            pollNetworkState(); // Re-trigger polling chain with updated interval
+            clearInterval(uiTimerId);
+            fetchAndSyncNetworkState(false);
         });
     }
 
@@ -1500,9 +1503,96 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Override the old hardcoded 15-second load interval we placed earlier
-    // (You can delete the old setInterval block inside window.addEventListener('load') if you want, 
-    // as applyScanInterval() now handles it natively!)
+    // ==========================================
+    // Bell-Curve Scrollbar Progress Indicator
+    // ==========================================
+    function initScrollBellIndicator() {
+        const marker = document.getElementById('scroll-bell-marker');
+        const pctLabel = document.getElementById('scroll-bell-pct');
+        if (!marker || !pctLabel) return;
+
+        let hideTimer = null;
+        let lastY = -1;
+
+        function getScrollContainer() {
+            const candidates = [
+                document.querySelector('.app-container'),
+                document.querySelector('.main-content'),
+                document.documentElement
+            ];
+            for (const el of candidates) {
+                if (el && el.scrollHeight > el.clientHeight + 8) {
+                    return el;
+                }
+            }
+            return null;
+        }
+
+        function hideScrollBell() {
+            clearTimeout(hideTimer);
+            marker.classList.remove('is-visible');
+        }
+
+        function onActiveScroll() {
+            if (document.getElementById('map')?.classList.contains('active')) {
+                hideScrollBell();
+                return;
+            }
+
+            const scroller = getScrollContainer();
+            if (!scroller) {
+                hideScrollBell();
+                return;
+            }
+
+            const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+            if (maxScroll <= 8) {
+                hideScrollBell();
+                return;
+            }
+
+            const isDoc = scroller === document.documentElement;
+            const scrollTop = isDoc
+                ? (window.scrollY || document.documentElement.scrollTop)
+                : scroller.scrollTop;
+
+            const progress = Math.min(1, Math.max(0, scrollTop / maxScroll));
+            const pct = Math.round(progress * 100);
+            const pctText = `${String(pct).padStart(2, '0')}%`;
+            if (pctLabel.textContent !== pctText) {
+                pctLabel.textContent = pctText;
+            }
+
+            marker.style.right = '0px';
+
+            // Map 0% -> 100% linearly across the entire visible scroll track
+            const rect = isDoc ? { top: 0, height: window.innerHeight } : scroller.getBoundingClientRect();
+            const trackTop = Math.max(0, rect.top);
+            const trackBottom = Math.min(window.innerHeight, rect.top + rect.height);
+            const markerHeight = 110; // Matches SVG height
+            const edgePad = 4;
+
+            const minY = trackTop + edgePad;
+            const maxY = Math.max(minY, trackBottom - markerHeight - edgePad);
+            const yPos = Math.round((minY + progress * (maxY - minY)) * 10) / 10;
+
+            if (yPos !== lastY) {
+                lastY = yPos;
+                marker.style.transform = `translate3d(0, ${yPos}px, 0)`;
+            }
+
+            marker.classList.add('is-visible');
+            clearTimeout(hideTimer);
+            hideTimer = setTimeout(() => {
+                marker.classList.remove('is-visible');
+            }, 850);
+        }
+
+        window.addEventListener('scroll', onActiveScroll, { capture: true, passive: true });
+        navItems.forEach(item => item.addEventListener('click', hideScrollBell));
+    }
+
+    initScrollBellIndicator();
 
     // Execute the fetch immediately when the app loads
     fetchNetworkInfo();
@@ -1510,10 +1600,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initialize the Overview Performance Chart
     updateNetworkPerformanceChart();
 
+    // Initial state sync with backend
     fetchAndSyncNetworkState(false);
-
-    // Auto-trigger visibility-aware network scan polling on initial page load
-    window.addEventListener('load', () => {
-        pollNetworkState();
-    });
 });
