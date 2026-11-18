@@ -149,9 +149,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.success) {
                 window.aurelisLocalIp = data.local_ip;
                 window.aurelisGatewayIp = data.gateway_ip || null;
+                window.aurelisSubnet = data.network_cidr || '';
                 ipDisplay.textContent = `SUBNET: ${data.network_cidr} (HOST: ${data.local_ip})`;
                 statusText.textContent = "Network Monitoring Active";
                 statusDot.className = "status-dot online";
+                syncDiagnosticsGatewayContext();
             } else {
                 throw new Error(data.error);
             }
@@ -471,6 +473,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Sort devices in reverse chronological order (newest connections first)
         const allDevices = Array.from(deviceTracker.values()).sort((a, b) => b.firstSeen - a.firstSeen);
 
+        // Keep Diagnostics Gateway label & default Ping IP synced with active network
+        syncDiagnosticsGatewayContext();
+
         // Render Overview Preview (Strictly capped at 10 items) using keyed reconciliation
         if (deviceTableBody) {
             updateDeviceTable(deviceTableBody, allDevices.slice(0, 10));
@@ -787,6 +792,141 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // ==========================================
+    // Active Gateway Sync & Custom IP Selectors
+    // ==========================================
+    let lastSyncedGatewayIp = null;
+
+    function syncDiagnosticsGatewayContext() {
+        const allDevices = Array.from(deviceTracker.values());
+        const gwDevice = window.findGatewayDevice ? window.findGatewayDevice(allDevices) : null;
+        const activeGwIp = window.aurelisGatewayIp || gwDevice?.ip_address || '';
+        const gwName = (gwDevice && gwDevice.hostname && gwDevice.hostname !== 'Unknown')
+            ? gwDevice.hostname
+            : 'Active Router / Hotspot';
+
+        const contextEl = document.getElementById('ping-gateway-context');
+        if (contextEl) {
+            if (activeGwIp) {
+                const subnetNote = window.aurelisSubnet ? ` • ${window.aurelisSubnet}` : '';
+                contextEl.textContent = `Currently connected to: ${gwName} (${activeGwIp})${subnetNote}`;
+            } else {
+                contextEl.textContent = 'Currently connected to: Detecting gateway...';
+            }
+        }
+
+        // Auto-populate Ping input whenever the network gateway changes (e.g. Wi-Fi <-> Hotspot)
+        const pingField = document.getElementById('ping-target-input');
+        if (pingField && activeGwIp && activeGwIp !== lastSyncedGatewayIp) {
+            pingField.value = activeGwIp;
+            lastSyncedGatewayIp = activeGwIp;
+        }
+    }
+
+    function initCustomIpDropdowns() {
+        const pairs = [
+            { inputId: 'ping-target-input', menuId: 'ping-ip-dropdown' },
+            { inputId: 'port-target-input', menuId: 'port-ip-dropdown' }
+        ];
+
+        function closeAllMenus(exceptMenu = null) {
+            pairs.forEach(({ menuId }) => {
+                const m = document.getElementById(menuId);
+                if (m && m !== exceptMenu) m.classList.remove('is-open');
+            });
+        }
+
+        pairs.forEach(({ inputId, menuId }) => {
+            const input = document.getElementById(inputId);
+            const menu = document.getElementById(menuId);
+            const toggle = document.querySelector(`.ip-selector-toggle[data-for="${inputId}"]`);
+            if (!input || !menu) return;
+
+            function renderMenuItems(filterText = '') {
+                const query = filterText.trim().toLowerCase();
+                const allDevices = Array.from(deviceTracker.values()).sort((a, b) => {
+                    const aIsGw = a.ip_address === window.aurelisGatewayIp ? -1 : 0;
+                    const bIsGw = b.ip_address === window.aurelisGatewayIp ? -1 : 0;
+                    if (aIsGw !== bIsGw) return aIsGw - bIsGw;
+                    return b.firstSeen - a.firstSeen;
+                });
+
+                const filtered = query
+                    ? allDevices.filter(d =>
+                        d.ip_address.toLowerCase().includes(query) ||
+                        (d.hostname || '').toLowerCase().includes(query) ||
+                        (d.mac_address || '').toLowerCase().includes(query)
+                    )
+                    : allDevices;
+
+                if (filtered.length === 0) {
+                    menu.innerHTML = `<div style="padding: 10px 12px; font-size: 11.5px; opacity: 0.6;">No matching discovered hosts — type any custom IP to scan.</div>`;
+                    return;
+                }
+
+                menu.innerHTML = filtered.map(d => {
+                    const isGw = d.ip_address === window.aurelisGatewayIp;
+                    const shapeClass = getDeviceShapeClass(d.device_type);
+                    const gwBadge = isGw ? `<span class="ip-gw-tag">GATEWAY</span>` : '';
+                    return `
+                        <div class="ip-dropdown-item" data-ip="${d.ip_address}">
+                            <div class="ip-dropdown-host">
+                                <span class="legend-shape ${shapeClass}"></span>
+                                <span>${d.hostname || 'Unknown'}</span>
+                                ${gwBadge}
+                            </div>
+                            <div class="ip-dropdown-meta">
+                                <strong style="color: var(--color-text-primary);">${d.ip_address}</strong><br>
+                                <span style="opacity: 0.65;">${d.mac_address}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                menu.querySelectorAll('.ip-dropdown-item').forEach(item => {
+                    item.addEventListener('mousedown', (e) => {
+                        e.preventDefault(); // Prevent input blur before selection completes
+                        input.value = item.getAttribute('data-ip');
+                        menu.classList.remove('is-open');
+                    });
+                });
+            }
+
+            input.addEventListener('focus', () => {
+                closeAllMenus(menu);
+                renderMenuItems('');
+                menu.classList.add('is-open');
+            });
+
+            input.addEventListener('input', () => {
+                renderMenuItems(input.value);
+                menu.classList.add('is-open');
+            });
+
+            if (toggle) {
+                toggle.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const willOpen = !menu.classList.contains('is-open');
+                    closeAllMenus();
+                    if (willOpen) {
+                        renderMenuItems('');
+                        menu.classList.add('is-open');
+                        input.focus();
+                    }
+                });
+            }
+        });
+
+        document.addEventListener('mousedown', (e) => {
+            if (!e.target.closest('.ip-selector-wrap')) {
+                closeAllMenus();
+            }
+        });
+    }
+
+    initCustomIpDropdowns();
+
     // Targeted Ping Execution (Syncs results back to Tracker)
     const runPingBtn = document.getElementById('run-ping-btn');
     const pingInput = document.getElementById('ping-target-input');
@@ -847,6 +987,74 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 runPingBtn.disabled = false;
                 runPingBtn.textContent = "Run Ping Test";
+            }
+        });
+    }
+
+    // Targeted TCP Port & Service Scanner
+    const runPortScanBtn = document.getElementById('run-port-scan-btn');
+    const portTargetInput = document.getElementById('port-target-input');
+    const portScanMode = document.getElementById('port-scan-mode');
+    const portResultsPanel = document.getElementById('port-results-panel');
+    const portResultsBody = document.getElementById('port-results-body');
+
+    if (runPortScanBtn) {
+        runPortScanBtn.addEventListener('click', async () => {
+            const ip = portTargetInput?.value.trim();
+            if (!ip) {
+                alert("Please enter or select a target IP address.");
+                return;
+            }
+
+            runPortScanBtn.disabled = true;
+            runPortScanBtn.innerHTML = `<i data-lucide="radar" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Scanning...`;
+            lucide.createIcons();
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/diagnostics/ports`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        ip_address: ip,
+                        mode: portScanMode ? portScanMode.value : 'common'
+                    })
+                });
+                const result = await res.json();
+
+                if (result.success) {
+                    const data = result.data;
+                    portResultsPanel.style.display = 'block';
+                    document.getElementById('port-res-open').textContent = data.open_count;
+                    document.getElementById('port-res-high').textContent = data.high_risk_count;
+                    document.getElementById('port-res-total').textContent = data.scanned_count;
+                    document.getElementById('port-res-time').textContent = `${data.scan_duration_ms} ms`;
+
+                    portResultsBody.innerHTML = '';
+                    if (data.open_ports.length === 0) {
+                        portResultsBody.innerHTML = `<tr><td colspan="5" style="text-align: center; opacity: 0.65;">No open TCP ports detected in this scan range.</td></tr>`;
+                    } else {
+                        data.open_ports.forEach(item => {
+                            const tr = document.createElement('tr');
+                            tr.innerHTML = `
+                                <td class="font-mono"><strong>${item.port}</strong>/${item.protocol}</td>
+                                <td class="font-mono">${item.service}</td>
+                                <td><span class="risk-pill risk-${item.risk}">${item.risk}</span></td>
+                                <td class="font-mono" style="opacity: 0.8;">${item.banner}</td>
+                                <td style="opacity: 0.85;">${item.note}</td>
+                            `;
+                            portResultsBody.appendChild(tr);
+                        });
+                    }
+                } else {
+                    alert("Port scan error: " + result.error);
+                }
+            } catch (err) {
+                console.error("Port scan failed:", err);
+                alert("Failed to connect to Flask port scanner backend.");
+            } finally {
+                runPortScanBtn.disabled = false;
+                runPortScanBtn.innerHTML = `<i data-lucide="radar" style="width: 14px; height: 14px;"></i> Scan Ports`;
+                lucide.createIcons();
             }
         });
     }
@@ -1012,7 +1220,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     securityAlertsContainer.appendChild(card);
                 });
                 lucide.createIcons();
+
+                const scoreValEl = document.getElementById('security-score-val');
+                const scoreBadgeEl = document.getElementById('security-score-badge');
+                if (scoreValEl && typeof data.score === 'number') {
+                    scoreValEl.textContent = data.score;
+                    if (scoreBadgeEl) {
+                        const color = data.score >= 80 ? '#51A7F8' : data.score >= 55 ? '#FFB347' : '#FF6B8B';
+                        scoreValEl.style.color = color;
+                        scoreBadgeEl.style.borderColor = color;
+                    }
+                }
             }
+
         } catch (error) {
             console.error("Failed to fetch security alerts:", error);
             securityAlertsContainer.innerHTML = `<div class="panel" style="color: #ff3c3c;">Failed to connect to Security Engine.</div>`;
@@ -1345,6 +1565,163 @@ document.addEventListener('DOMContentLoaded', () => {
         URL.revokeObjectURL(url);
     });
 
+    // Branded PDF Report Export (Bonus Feature)
+    const exportPdfBtn = document.getElementById('export-pdf-btn');
+    if (exportPdfBtn) {
+        exportPdfBtn.addEventListener('click', async () => {
+            exportPdfBtn.disabled = true;
+            exportPdfBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Generating PDF...`;
+            lucide.createIcons();
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/reports/export/pdf`);
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || 'PDF export failed');
+                }
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Aurelis_Diagnostic_Report_${Date.now()}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } catch (err) {
+                console.error('PDF export error:', err);
+                alert('Failed to generate PDF report: ' + err.message);
+            } finally {
+                exportPdfBtn.disabled = false;
+                exportPdfBtn.innerHTML = `<i data-lucide="file-down" style="width: 14px; height: 14px;"></i> Export PDF Report`;
+                lucide.createIcons();
+            }
+        });
+    }
+
+    // ==========================================
+    // Wireshark PCAP / PCAPNG Packet Analyzer
+    // ==========================================
+    const uploadPcapBtn = document.getElementById('upload-pcap-btn');
+    const pcapFileInput = document.getElementById('pcap-file-input');
+    let pcapProtocolChartInstance = null;
+
+    if (uploadPcapBtn && pcapFileInput) {
+        uploadPcapBtn.addEventListener('click', () => pcapFileInput.click());
+
+        pcapFileInput.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+
+            uploadPcapBtn.disabled = true;
+            uploadPcapBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Decoding...`;
+            lucide.createIcons();
+
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const res = await fetch(`${API_BASE_URL}/pcap/analyze`, {
+                    method: 'POST',
+                    body: formData
+                });
+                const result = await res.json();
+
+                if (!result.success) {
+                    alert('Capture analysis error: ' + result.error);
+                    return;
+                }
+
+                const d = result.data;
+                document.getElementById('pcap-empty-state').style.display = 'none';
+                document.getElementById('pcap-results-container').style.display = 'block';
+
+                document.getElementById('pcap-stat-packets').textContent = d.total_packets.toLocaleString();
+                document.getElementById('pcap-stat-file').textContent = d.filename;
+                document.getElementById('pcap-stat-bytes').textContent = `${(d.total_bytes / 1024).toFixed(1)} KB`;
+                document.getElementById('pcap-stat-avg').textContent = `Avg ${d.avg_packet_size} B / packet`;
+                document.getElementById('pcap-stat-duration').textContent = `${d.duration_sec} s`;
+                document.getElementById('pcap-stat-pps').textContent = `${d.packets_per_sec} packets/sec`;
+
+                const protoEntries = Object.entries(d.protocols);
+                document.getElementById('pcap-stat-top-proto').textContent = protoEntries[0]?.[0] || '--';
+                document.getElementById('pcap-stat-format').textContent = `Wireshark ${d.format} Trace`;
+
+                // Security Observations
+                const obsContainer = document.getElementById('pcap-observations-list');
+                obsContainer.innerHTML = d.observations.map(obs => {
+                    const color = obs.severity === 'critical' ? '#FF6B8B' : obs.severity === 'warning' ? '#FFB347' : '#51A7F8';
+                    return `
+                        <div class="panel" style="padding: 14px 18px; border-left: 3px solid ${color};">
+                            <strong style="color: ${color}; display: block; margin-bottom: 4px;">${obs.title}</strong>
+                            <span style="font-size: 12px; opacity: 0.85;">${obs.detail}</span>
+                        </div>
+                    `;
+                }).join('');
+
+                // Protocol Doughnut Chart
+                const protoCanvas = document.getElementById('pcap-protocol-chart');
+                if (protoCanvas) {
+                    if (pcapProtocolChartInstance) pcapProtocolChartInstance.destroy();
+                    pcapProtocolChartInstance = new Chart(protoCanvas.getContext('2d'), {
+                        type: 'doughnut',
+                        data: {
+                            labels: protoEntries.map(([k]) => k),
+                            datasets: [{
+                                data: protoEntries.map(([, v]) => v),
+                                backgroundColor: ['#EA7B94', '#51A7F8', '#FFB347', '#A78BFA', '#34D399', '#94A3B8'],
+                                borderWidth: 0
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            cutout: '64%',
+                            plugins: {
+                                legend: {
+                                    position: 'right',
+                                    labels: { color: '#cbd5e1', font: { family: 'Space Mono', size: 11 } }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // Top Talkers Table
+                const talkersBody = document.getElementById('pcap-talkers-body');
+                talkersBody.innerHTML = d.top_talkers.map(t => `
+                    <tr>
+                        <td class="font-mono" style="font-size: 11.5px;">${t.flow}</td>
+                        <td class="font-mono">${t.packets}</td>
+                        <td class="font-mono">${(t.bytes / 1024).toFixed(2)} KB</td>
+                    </tr>
+                `).join('');
+
+                // Sample Packets Table
+                const packetsBody = document.getElementById('pcap-packets-body');
+                packetsBody.innerHTML = d.packets.map(p => `
+                    <tr>
+                        <td class="font-mono">${p.no}</td>
+                        <td class="font-mono" style="opacity: 0.7;">${p.time}</td>
+                        <td class="font-mono">${p.source}</td>
+                        <td class="font-mono">${p.destination}</td>
+                        <td><span class="badge badge-online">${p.protocol}</span></td>
+                        <td class="font-mono">${p.length}</td>
+                        <td class="font-mono" style="opacity: 0.85;">${p.info}</td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                console.error('PCAP upload error:', err);
+                alert('Failed to analyze capture file.');
+            } finally {
+                uploadPcapBtn.disabled = false;
+                uploadPcapBtn.innerHTML = `<i data-lucide="upload" style="width: 14px; height: 14px;"></i> Load Wireshark Capture`;
+                lucide.createIcons();
+                pcapFileInput.value = '';
+            }
+        });
+    }
+
     // Auto-fetch analytics when clicking the Reports tab
     const reportsNavBtn = document.querySelector('.nav-item[data-target="reports"]');
     if (reportsNavBtn) {
@@ -1590,6 +1967,165 @@ document.addEventListener('DOMContentLoaded', () => {
 
         window.addEventListener('scroll', onActiveScroll, { capture: true, passive: true });
         navItems.forEach(item => item.addEventListener('click', hideScrollBell));
+    }
+
+    // ==========================================
+    // Phase C: 3D Topology Click-to-Inspect Quick Actions
+    // ==========================================
+    let inspectedMapDevice = null;
+
+    window.openTopologyInspector = function (device) {
+        if (!device) return;
+        inspectedMapDevice = device;
+
+        const card = document.getElementById('map-node-inspector');
+        if (!card) return;
+
+        const isGateway = window.aurelisGatewayIp && device.ip_address === window.aurelisGatewayIp;
+        document.getElementById('inspector-badge').textContent = isGateway
+            ? 'GATEWAY ROUTER'
+            : (device.device_type || 'HOST').toUpperCase();
+        document.getElementById('inspector-title').textContent = device.hostname || device.ip_address || 'Unknown';
+        document.getElementById('inspector-ip').textContent = device.ip_address || '--';
+        document.getElementById('inspector-mac').textContent = device.mac_address || '--';
+        document.getElementById('inspector-vendor').textContent = device.vendor || 'Unknown Vendor';
+
+        const statusEl = document.getElementById('inspector-status');
+        const isOnline = (device.status || 'reachable').toLowerCase() === 'reachable';
+        statusEl.textContent = isOnline ? 'REACHABLE' : 'UNREACHABLE';
+        statusEl.style.color = isOnline ? 'var(--color-online, #34D399)' : '#FF6B8B';
+
+        card.style.display = 'block';
+        lucide.createIcons();
+    };
+
+    window.closeTopologyInspector = function () {
+        const card = document.getElementById('map-node-inspector');
+        if (card) card.style.display = 'none';
+        inspectedMapDevice = null;
+    };
+
+    document.getElementById('close-inspector-btn')?.addEventListener('click', window.closeTopologyInspector);
+
+    document.querySelectorAll('[data-map-action]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (!inspectedMapDevice?.ip_address) return;
+            const targetIp = inspectedMapDevice.ip_address;
+            const targetMac = inspectedMapDevice.mac_address;
+            const action = btn.dataset.mapAction;
+
+            if (action === 'inventory') {
+                document.querySelector('.nav-item[data-target="inventory"]')?.click();
+                if (targetMac && targetMac !== 'N/A') {
+                    setTimeout(() => openVerifyModal(targetMac), 60);
+                }
+                return;
+            }
+
+            // Switch to Network Diagnostics tab
+            document.querySelector('.nav-item[data-target="diagnostics"]')?.click();
+
+            if (action === 'ping') {
+                const pingInput = document.getElementById('ping-target-input');
+                if (pingInput) pingInput.value = targetIp;
+                document.getElementById('run-ping-btn')?.click();
+            } else if (action === 'ports') {
+                const portInput = document.getElementById('port-target-input');
+                if (portInput) portInput.value = targetIp;
+                document.getElementById('run-port-scan-btn')?.click();
+            } else if (action === 'traceroute') {
+                const trInput = document.getElementById('traceroute-target-input');
+                if (trInput) trInput.value = targetIp;
+                document.getElementById('traceroute-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            }
+        });
+    });
+
+    // ==========================================
+    // Phase C: Hop-by-Hop Traceroute Diagnostics
+    // ==========================================
+    document.querySelectorAll('.traceroute-preset').forEach((presetBtn) => {
+        presetBtn.addEventListener('click', () => {
+            const input = document.getElementById('traceroute-target-input');
+            if (!input) return;
+            input.value = presetBtn.dataset.target === 'gateway'
+                ? (window.aurelisGatewayIp || '192.168.1.1')
+                : presetBtn.dataset.target;
+        });
+    });
+
+    const tracerouteForm = document.getElementById('traceroute-form');
+    if (tracerouteForm) {
+        tracerouteForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const target = document.getElementById('traceroute-target-input')?.value.trim();
+            const maxHops = parseInt(document.getElementById('traceroute-hops-select')?.value || '15', 10);
+            const btn = document.getElementById('run-traceroute-btn');
+            const timeline = document.getElementById('traceroute-timeline');
+            const summaryBar = document.getElementById('traceroute-summary-bar');
+
+            if (!target || !timeline) return;
+
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Tracing...`;
+            timeline.innerHTML = `<div style="text-align:center; padding:24px; font-size:12.5px; opacity:0.8;">Tracing Layer 3 hops to <span class="font-mono">${target}</span>...</div>`;
+            lucide.createIcons();
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/diagnostics/traceroute`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target, max_hops: maxHops })
+                });
+                const result = await res.json();
+
+                if (!result.success) {
+                    timeline.innerHTML = `<div style="color:#FF6B8B; padding:16px; font-size:12.5px;">${result.error}</div>`;
+                    return;
+                }
+
+                const d = result.data;
+                summaryBar.style.display = 'flex';
+                document.getElementById('tr-meta-target').textContent = d.target;
+                document.getElementById('tr-meta-ip').textContent = d.resolved_ip || d.target;
+                document.getElementById('tr-meta-hops').textContent = d.hop_count;
+
+                const statusEl = document.getElementById('tr-meta-status');
+                statusEl.textContent = d.reached ? 'DESTINATION REACHED' : 'PARTIAL / ICMP FILTERED';
+                statusEl.style.color = d.reached ? 'var(--color-online, #34D399)' : '#FFB347';
+
+                if (!d.hops || d.hops.length === 0) {
+                    timeline.innerHTML = `<div style="padding:18px; text-align:center; opacity:0.75;">No hop responses recorded.</div>`;
+                    return;
+                }
+
+                const maxRtt = Math.max(...d.hops.map(h => h.avg_rtt_ms || 0), 10);
+                timeline.innerHTML = d.hops.map((h) => {
+                    const isTimeout = h.status === 'timeout';
+                    const pct = isTimeout ? 0 : Math.min(100, Math.max(8, Math.round(((h.avg_rtt_ms || 1) / maxRtt) * 100)));
+                    const rttLabel = isTimeout ? '* ms' : `${h.avg_rtt_ms} ms`;
+
+                    return `
+                        <div class="hop-row">
+                            <span class="hop-index">#${String(h.hop).padStart(2, '0')}</span>
+                            <span class="font-mono" style="${isTimeout ? 'opacity:0.45;' : ''}">${h.ip_address}</span>
+                            <span style="font-size:11px; opacity:0.75;">${h.zone}</span>
+                            <div class="hop-bar-track">
+                                <div class="hop-bar-fill" style="width:${pct}%; ${isTimeout ? 'opacity:0;' : ''}"></div>
+                            </div>
+                            <span class="font-mono" style="text-align:right; color:${isTimeout ? '#FFB347' : 'var(--color-text-primary)'};">${rttLabel}</span>
+                        </div>
+                    `;
+                }).join('');
+            } catch (err) {
+                console.error('Traceroute error:', err);
+                timeline.innerHTML = `<div style="color:#FF6B8B; padding:16px; font-size:12.5px;">Failed to communicate with traceroute service.</div>`;
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<i data-lucide="route" style="width: 14px; height: 14px;"></i> Trace Route`;
+                lucide.createIcons();
+            }
+        });
     }
 
     initScrollBellIndicator();

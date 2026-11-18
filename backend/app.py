@@ -1,11 +1,15 @@
 import threading
 import time
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request, Response
 from flask_cors import CORS
 from backend.feature_modules.network_discovery import get_local_network_info, discover_devices
-from backend.feature_modules.diagnostics import run_ping
-from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry
+from backend.feature_modules.diagnostics import run_ping, run_traceroute
+from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection
 from backend.feature_modules.device_classifier import classify_device
+from backend.feature_modules.port_scanner import (
+    audit_network_ports, detect_arp_spoofing, scan_host_ports,)
+from backend.feature_modules.pdf_exporter import generate_audit_pdf
+from backend.feature_modules.pcap_analyzer import analyze_pcap_bytes
 
 app = Flask(__name__)
 # Enable CORS for all routes so the standalone frontend can access the API
@@ -181,6 +185,21 @@ def diagnostic_ping():
             "error": str(e)
         }), 500
 
+@app.route("/api/diagnostics/ports", methods=["POST"])
+def run_port_scan():
+    payload = request.get_json(silent=True) or {}
+    ip_address = (payload.get("ip_address") or "").strip()
+    mode = (payload.get("mode") or "common").strip().lower()
+
+    if not ip_address:
+        return jsonify({"success": False, "error": "Target IP address is required."}), 400
+
+    try:
+        result = scan_host_ports(ip_address, mode=mode)
+        return jsonify({"success": True, "data": result}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
+
 @app.route('/api/history/scans', methods=['GET'])
 def history_scans():
     try:
@@ -247,88 +266,225 @@ def export_pings_csv():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
-@app.route('/api/security/alerts', methods=['GET'])
-def security_alerts():
-    """Phase 6: Automated Security & Health Rule Engine"""
-    try:
-        devices = get_latest_scan_devices()
-        pings = get_recent_pings(limit=10)
-        
-        # Determine Gateway IP for contextual rules
-        net_info = get_local_network_info()
-        gateway_ip = net_info.get("network_cidr", "192.168.1.0/24").split('/')[0]
-        gateway_ip = gateway_ip.rsplit('.', 1)[0] + '.1'
-        
-        alerts = []
-        
-        # 1. Unrecognized Devices Check (Excludes user-trusted or custom-named devices)
-        by_mac, _ = get_device_registry_map()
-        unverified_unknowns = []
-        for d in devices:
-            mac = (d.get('mac_address') or '').lower()
-            reg = by_mac.get(mac, {})
-            is_trusted = bool(reg.get('is_trusted')) or bool(reg.get('custom_name'))
-            if d.get('hostname', 'Unknown') == 'Unknown' and not is_trusted:
-                unverified_unknowns.append(d)
+def _compute_security_audit():
+    alerts = []
+    score = 100
 
-        if unverified_unknowns:
-            alerts.append({
-                "id": "SEC-001", "type": "warning", "icon": "shield-alert",
-                "title": "Unrecognized Devices on Network",
-                "message": f"Detected {len(unverified_unknowns)} unverified device(s) with unresolved hostnames.",
-                "recommendation": "Open Device Inventory (or click the Router pin in Network Map) and click the edit/trust icon next to any device to assign a recognizable name and mark trusted hardware."
-            })
-            
-        # 2. Unreachable Hosts (Minimum Requirement)
-        unreachable_count = sum(1 for d in devices if d.get('status') in ['unreachable', 'offline', 'error'])
-        if unreachable_count > 0:
-            alerts.append({
-                "id": "SEC-002", "type": "info", "icon": "wifi-off",
-                "title": "Unreachable Hosts Detected",
-                "message": f"{unreachable_count} previously discovered device(s) are currently unreachable.",
-                "recommendation": "If these devices should be active, verify their power state. Otherwise, they may be battery-saving mobile devices."
-            })
-            
-        # 3. Weak Connectivity Alerts (Minimum Requirement)
-        high_latency = [p for p in pings if p.get('avg_latency_ms', 0) > 100 or p.get('packet_loss_percent', 0) > 0]
-        if high_latency:
-            alerts.append({
-                "id": "SEC-003", "type": "critical", "icon": "activity",
-                "title": "Weak Connectivity Alert",
-                "message": "Detected latency over 100ms or packet loss in recent diagnostic tests.",
-                "recommendation": "Check for bandwidth hogs, ISP throttling, or excessive wireless interference."
-            })
-            
-        # 4. Basic Firewall Recommendations (Minimum Requirement)
+    net_info = get_local_network_info()
+    gateway_ip = net_info.get("gateway_ip")
+    subnet = net_info.get("network_cidr", "Unknown")
+
+    with cache_lock:
+        devices = list(latest_scan_cache.get("devices", []))
+
+    reachable_ips = [
+        d["ip_address"]
+        for d in devices
+        if d.get("status") == "reachable" and d.get("ip_address")
+    ]
+
+    # 1. SEC-001: Unverified / Unrecognized Devices
+    unverified = [
+        d for d in devices
+        if not d.get("is_trusted") and (d.get("hostname") == "Unknown" or d.get("is_randomized"))
+    ]
+    if unverified:
+        sample_ips = ", ".join(d["ip_address"] for d in unverified[:4])
+        extra = f" (+{len(unverified) - 4} more)" if len(unverified) > 4 else ""
         alerts.append({
-            "id": "SEC-004", "type": "warning", "icon": "lock",
-            "title": "Basic Firewall Configuration",
-            "message": f"AURELIS detects you are operating on the {net_info.get('network_cidr')} subnet.",
-            "recommendation": "Ensure your router's SPI (Stateful Packet Inspection) firewall is active and UPnP is disabled to prevent unauthorized external access."
+            "id": "SEC-001",
+            "type": "warning",
+            "icon": "shield-alert",
+            "title": "Unrecognized or Randomized Devices Detected",
+            "message": f"Found {len(unverified)} unverified host(s) on {subnet}: {sample_ips}{extra}.",
+            "recommendation": "Open Device Inventory (or click the Gateway pin on Network Map) to label and mark trusted hardware."
         })
-        
-        # 5. Password Security Reminders (Minimum Requirement)
-        common_gateways = ["192.168.1.1", "192.168.0.1", "10.0.0.1", "192.168.86.1"]
-        if gateway_ip in common_gateways:
-            alerts.append({
-                "id": "SEC-005", "type": "info", "icon": "key",
-                "title": "Password Security Reminder",
-                "message": f"Your gateway IP ({gateway_ip}) is a common factory default.",
-                "recommendation": "Ensure you have changed the default admin password on your router, and consider updating your Wi-Fi password if it hasn't been changed recently."
-            })
-            
-        # Clean bill of health fallback
-        if not alerts:
-            alerts.append({
-                "id": "SEC-OK", "type": "success", "icon": "shield-check",
-                "title": "Network Secure",
-                "message": "No immediate security vulnerabilities or performance anomalies detected.",
-                "recommendation": "Continue standard baseline monitoring."
-            })
-            
-        return jsonify({"success": True, "data": alerts}), 200
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        score -= min(20, len(unverified) * 3)
+    else:
+        alerts.append({
+            "id": "SEC-001",
+            "type": "success",
+            "icon": "shield-check",
+            "title": "All Active Devices Verified",
+            "message": "Every discovered host on the subnet is either named or verified in the Trusted Hardware Registry.",
+            "recommendation": "Continue auditing new MAC addresses whenever unfamiliar devices join the network."
+        })
+
+    # 2. SEC-002: Live ARP Spoofing / Duplicate IP Conflict Check
+    arp_conflicts = detect_arp_spoofing()
+    if arp_conflicts:
+        conflict_desc = "; ".join(
+            f"{c['ip_address']} claimed by {', '.join(c['mac_addresses'])}" for c in arp_conflicts
+        )
+        alerts.append({
+            "id": "SEC-002",
+            "type": "critical",
+            "icon": "siren",
+            "title": "ARP Spoofing / IP Address Conflict Detected",
+            "message": f"Multiple MAC addresses are responding for the same IP: {conflict_desc}.",
+            "recommendation": "Inspect conflicting hosts immediately; enable Dynamic ARP Inspection (DAI) or isolate rogue devices."
+        })
+        score -= 30
+    else:
+        alerts.append({
+            "id": "SEC-002",
+            "type": "success",
+            "icon": "check-circle-2",
+            "title": "ARP Cache Integrity Verified",
+            "message": "No duplicate IP-to-MAC address collisions or ARP spoofing anomalies detected on the local segment.",
+            "recommendation": "ARP bindings remain consistent across the active gateway and client nodes."
+        })
+
+    # 3. SEC-003: Host-Specific Latency & Packet Loss Attribution
+    degraded_hosts = []
+    try:
+        conn = get_db_connection()
+        rows = conn.execute(
+            """
+            SELECT ip_address,
+                   ROUND(AVG(avg_latency_ms), 1) AS mean_lat,
+                   ROUND(AVG(packet_loss_percent), 1) AS mean_loss
+            FROM ping_logs
+            GROUP BY ip_address
+            HAVING mean_lat > 100 OR mean_loss > 0
+            ORDER BY mean_loss DESC, mean_lat DESC
+            LIMIT 3
+            """
+        ).fetchall()
+        conn.close()
+        degraded_hosts = [dict(r) for r in rows]
+    except Exception:
+        degraded_hosts = []
+
+    if degraded_hosts:
+        host_summary = ", ".join(
+            f"{h['ip_address']} ({h['mean_lat']}ms avg, {h['mean_loss']}% loss)"
+            for h in degraded_hosts
+        )
+        alerts.append({
+            "id": "SEC-003",
+            "type": "critical" if any(h["mean_loss"] >= 20 for h in degraded_hosts) else "warning",
+            "icon": "activity",
+            "title": "Host-Level Connectivity Degradation",
+            "message": f"Performance anomalies recorded on: {host_summary}.",
+            "recommendation": "Check wireless channel interference, weak RSSI signal, or heavy background traffic on the listed host(s)."
+        })
+        score -= 15
+
+    # 4. SEC-004: Live TCP Open Port & Exposed Service Audit
+    port_findings = audit_network_ports(gateway_ip, reachable_ips)
+    high_risk_ports = [p for p in port_findings if p["risk"] == "high"]
+    med_risk_ports = [p for p in port_findings if p["risk"] == "medium"]
+
+    if high_risk_ports:
+        exposed_list = ", ".join(
+            f"{p['ip_address']}:{p['port']} ({p['service']})" for p in high_risk_ports[:5]
+        )
+        alerts.append({
+            "id": "SEC-004",
+            "type": "critical",
+            "icon": "door-open",
+            "title": "High-Risk TCP Services Exposed on LAN",
+            "message": f"Active TCP socket probe detected sensitive open ports: {exposed_list}.",
+            "recommendation": "Disable unencrypted services (Telnet/FTP), restrict SMB/RDP firewall rules, and re-test in Network Diagnostics."
+        })
+        score -= min(25, len(high_risk_ports) * 10)
+    elif med_risk_ports:
+        exposed_list = ", ".join(
+            f"{p['ip_address']}:{p['port']} ({p['service']})" for p in med_risk_ports[:5]
+        )
+        alerts.append({
+            "id": "SEC-004",
+            "type": "warning",
+            "icon": "lock-open",
+            "title": "Unencrypted Web / RPC Ports Detected",
+            "message": f"Open administrative or legacy ports found: {exposed_list}.",
+            "recommendation": "Enforce HTTPS (Port 443) for router/device admin panels and disable UPnP if unneeded."
+        })
+        score -= 10
+    else:
+        alerts.append({
+            "id": "SEC-004",
+            "type": "success",
+            "icon": "shield",
+            "title": "No High-Risk TCP Ports Exposed",
+            "message": "Active socket audit found zero exposed Telnet, FTP, SMB, or RDP listeners across scanned hosts.",
+            "recommendation": "Keep host firewalls enabled and periodically scan new devices via Network Diagnostics."
+        })
+
+    # 5. SEC-005: Gateway & Admin Plane Hardening
+    gw_http_open = any(p["is_gateway"] and p["port"] in (80, 8080) for p in port_findings)
+    if gateway_ip and gw_http_open:
+        alerts.append({
+            "id": "SEC-005",
+            "type": "info",
+            "icon": "key-round",
+            "title": "Gateway Admin Interface Accessible via HTTP",
+            "message": f"Gateway ({gateway_ip}) responds on unencrypted HTTP, exposing admin logins to local sniffing.",
+            "recommendation": "Enable HTTPS-only management on your router and verify default admin credentials have been replaced."
+        })
+        score -= 5
+
+    score = max(0, min(100, score))
+    return score, alerts
+
+
+@app.route("/api/security/alerts", methods=["GET"])
+def security_alerts():
+    score, alerts = _compute_security_audit()
+    return jsonify({"success": True, "score": score, "data": alerts}), 200
+
+
+@app.route("/api/reports/export/pdf", methods=["GET"])
+def export_pdf_report():
+    """Bonus Feature: Download branded PDF Network Diagnostic & Security Report."""
+    try:
+        net_info = get_local_network_info()
+        with cache_lock:
+            devices = list(latest_scan_cache.get("devices", []))
+            gw_health = dict(latest_scan_cache.get("gateway_health", {"latency": 0.0, "loss": 0.0}))
+        stats = get_network_statistics()
+        score, alerts = _compute_security_audit()
+
+        pdf_bytes = generate_audit_pdf(
+            net_info=net_info,
+            devices=devices,
+            stats=stats,
+            security_alerts=alerts,
+            security_score=score,
+            gateway_health=gw_health,
+        )
+        filename = f"Aurelis_Diagnostic_Report_{int(time.time())}.pdf"
+        return Response(
+            pdf_bytes,
+            mimetype="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename={filename}"},
+        )
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
+
+
+@app.route("/api/pcap/analyze", methods=["POST"])
+def analyze_pcap_upload():
+    """Bonus Feature: Parse uploaded Wireshark .pcap / .pcapng capture files."""
+    if "file" not in request.files:
+        return jsonify({"success": False, "error": "No capture file uploaded."}), 400
+
+    uploaded = request.files["file"]
+    filename = uploaded.filename or "capture.pcap"
+    raw_bytes = uploaded.read()
+
+    if len(raw_bytes) > 25 * 1024 * 1024:
+        return jsonify({"success": False, "error": "Capture file exceeds 25 MB limit."}), 400
+
+    try:
+        analysis = analyze_pcap_bytes(raw_bytes, filename=filename)
+        return jsonify({"success": True, "data": analysis}), 200
+    except ValueError as val_err:
+        return jsonify({"success": False, "error": str(val_err)}), 400
+    except Exception as exc:
+        return jsonify({"success": False, "error": f"Failed to parse capture: {exc}"}), 500
+
 
 @app.route('/api/reports/statistics', methods=['GET'])
 def reports_statistics():
@@ -378,6 +534,24 @@ def network_performance_chart():
         }), 200
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route("/api/diagnostics/traceroute", methods=["POST"])
+def diagnostic_traceroute():
+    """Phase C: Execute hop-by-hop path traceroute to a LAN IP or external host."""
+    payload = request.get_json(silent=True) or {}
+    target = (payload.get("target") or "").strip()
+    max_hops = payload.get("max_hops", 15)
+
+    if not target:
+        return jsonify({"success": False, "error": "Target IP address or domain is required."}), 400
+
+    try:
+        result = run_traceroute(target, max_hops=max_hops)
+        if result.get("error"):
+            return jsonify({"success": False, "error": result["error"]}), 400
+        return jsonify({"success": True, "data": result}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
 
 if __name__ == '__main__':
     # Run the server on port 5000 with debug mode enabled for development

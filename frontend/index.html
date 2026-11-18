@@ -85,6 +85,9 @@
                 <button class="nav-item" data-target="map">
                     <i data-lucide="network"></i> Network Map
                 </button>
+                <button class="nav-item" data-target="pcap">
+                    <i data-lucide="binary"></i> Packet Analyzer
+                </button>
             </nav>
 
             <nav class="nav-group">
@@ -302,18 +305,39 @@
                     </div>
                 </header>
 
+                <!-- Targeted Ping Test (ICMP Echo Diagnostics) -->
                 <div class="panel" style="margin-bottom: 24px;">
-                    <h3 class="panel-title" style="margin-bottom: 16px;">Targeted Ping Test</h3>
+                    <div
+                        style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                        <div>
+                            <h3 class="panel-title" style="margin-bottom: 6px;">Targeted Ping Test</h3>
+                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 0;">
+                                Send ICMP Echo packets to verify host reachability, measure round-trip latency (ms),
+                                and detect packet loss.
+                            </p>
+                        </div>
+                        <div class="diag-context-pill font-mono" id="ping-gateway-context">
+                            Currently connected to: Detecting gateway...
+                        </div>
+                    </div>
+
                     <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-                        <input type="text" id="ping-target-input" placeholder="Enter IP (e.g. 192.168.86.1)"
-                            class="panel-select"
-                            style="flex: 1; min-width: 240px; padding: 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);"
-                            value="192.168.86.1">
+                        <div class="ip-selector-wrap" style="flex: 1; min-width: 240px;">
+                            <input type="text" id="ping-target-input" autocomplete="off"
+                                placeholder="Select or enter target IP (defaults to active gateway)"
+                                class="panel-select"
+                                style="width: 100%; padding: 10px 38px 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);">
+                            <button type="button" class="ip-selector-toggle" data-for="ping-target-input"
+                                aria-label="Show discovered devices">
+                                <i data-lucide="chevron-down" style="width: 15px; height: 15px;"></i>
+                            </button>
+                            <div class="ip-dropdown-menu" id="ping-ip-dropdown"></div>
+                        </div>
                         <button id="run-ping-btn" class="btn-glass btn-glass-accent">Run Ping Test</button>
                     </div>
                 </div>
 
-                <div class="panel" id="ping-results-panel" style="display: none;">
+                <div class="panel" id="ping-results-panel" style="display: none; margin-bottom: 24px;">
                     <h3 class="panel-title" style="margin-bottom: 16px;">Diagnostic Results</h3>
                     <div class="metrics-grid" style="margin-bottom: 0;">
                         <div class="metric-card">
@@ -331,6 +355,112 @@
                         <div class="metric-card">
                             <h4 class="metric-title">Received</h4>
                             <div class="metric-value" id="res-received">--</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TCP Port & Service Scanner (OSI Layer 4 Audit) -->
+                <div class="panel">
+                    <h3 class="panel-title" style="margin-bottom: 6px;">TCP Port &amp; Service Scanner</h3>
+                    <p style="font-size: 12px; color: var(--color-text-secondary); margin-bottom: 16px;">
+                        Probe open TCP ports, service banners, and exposure risk on any host.
+                    </p>
+
+                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                        <div class="ip-selector-wrap" style="flex: 1; min-width: 220px;">
+                            <input type="text" id="port-target-input" autocomplete="off"
+                                placeholder="Select or enter target IP (e.g. 192.168.86.1)" class="panel-select"
+                                style="width: 100%; padding: 10px 38px 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);">
+                            <button type="button" class="ip-selector-toggle" data-for="port-target-input"
+                                aria-label="Show discovered devices">
+                                <i data-lucide="chevron-down" style="width: 15px; height: 15px;"></i>
+                            </button>
+                            <div class="ip-dropdown-menu" id="port-ip-dropdown"></div>
+                        </div>
+                        <select id="port-scan-mode" class="panel-select"
+                            style="width: auto; min-width: 220px; padding: 10px 14px;">
+                            <option value="common">Quick Audit (17 Common Ports)</option>
+                            <option value="extended">Deep Scan (Ports 1 – 1024)</option>
+                        </select>
+                        <button id="run-port-scan-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="radar" style="width: 14px; height: 14px;"></i> Scan Ports
+                        </button>
+                    </div>
+
+                    <div id="port-results-panel" style="display: none; margin-top: 22px;">
+                        <div style="display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 16px; font-size: 12px;"
+                            class="font-mono">
+                            <span>OPEN PORTS: <strong id="port-res-open"
+                                    style="color: var(--color-online);">0</strong></span>
+                            <span>HIGH RISK: <strong id="port-res-high" style="color: #FF6B8B;">0</strong></span>
+                            <span>SCANNED: <strong id="port-res-total">0</strong></span>
+                            <span style="opacity: 0.7;">TIME: <strong id="port-res-time">0 ms</strong></span>
+                        </div>
+
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Port</th>
+                                        <th>Service</th>
+                                        <th>Risk</th>
+                                        <th>Banner / Signature</th>
+                                        <th>Security Note</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="port-results-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Hop-by-Hop Traceroute Panel -->
+                <div class="panel" style="margin-top: 24px;">
+                    <div class="panel-header" style="margin-bottom: 14px;">
+                        <div>
+                            <h3 class="panel-title">Hop-by-Hop Route Tracer</h3>
+                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 4px 0 0 0;">
+                                Trace every Layer 3 router hop and transit latency between this host and any LAN or WAN
+                                destination.
+                            </p>
+                        </div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button type="button" class="btn-glass traceroute-preset" data-target="gateway"
+                                style="padding: 5px 10px; font-size: 11px;">Gateway</button>
+                            <button type="button" class="btn-glass traceroute-preset" data-target="1.1.1.1"
+                                style="padding: 5px 10px; font-size: 11px;">1.1.1.1 (Cloudflare)</button>
+                            <button type="button" class="btn-glass traceroute-preset" data-target="8.8.8.8"
+                                style="padding: 5px 10px; font-size: 11px;">8.8.8.8 (Google DNS)</button>
+                        </div>
+                    </div>
+
+                    <form id="traceroute-form"
+                        style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px;">
+                        <input type="text" id="traceroute-target-input" class="form-input font-mono"
+                            placeholder="Enter IP or domain (e.g., 8.8.8.8 or 192.168.86.1)"
+                            style="flex: 1; min-width: 240px;" required>
+                        <select id="traceroute-hops-select" class="form-input font-mono" style="width: 150px;">
+                            <option value="10">Max 10 Hops</option>
+                            <option value="15" selected>Max 15 Hops</option>
+                            <option value="25">Max 25 Hops</option>
+                        </select>
+                        <button type="submit" id="run-traceroute-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="route" style="width: 14px; height: 14px;"></i> Trace Route
+                        </button>
+                    </form>
+
+                    <div id="traceroute-summary-bar"
+                        style="display: none; gap: 18px; flex-wrap: wrap; font-size: 12px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+                        <span>TARGET: <strong id="tr-meta-target" class="font-mono">--</strong></span>
+                        <span>RESOLVED: <strong id="tr-meta-ip" class="font-mono">--</strong></span>
+                        <span>TOTAL HOPS: <strong id="tr-meta-hops" class="font-mono">0</strong></span>
+                        <span>STATUS: <strong id="tr-meta-status" class="font-mono">--</strong></span>
+                    </div>
+
+                    <div id="traceroute-timeline" class="traceroute-timeline">
+                        <div
+                            style="text-align: center; padding: 24px; font-size: 12.5px; color: var(--color-text-secondary);">
+                            Enter a destination IP or domain above to map its hop-by-hop transit path.
                         </div>
                     </div>
                 </div>
@@ -389,6 +519,41 @@
 
                     <!-- Tech Noir Hover Tooltip (Client Nodes Only) -->
                     <div id="map-tooltip" class="map-tooltip"></div>
+
+                    <!-- 3D Topology Click-to-Inspect Quick Actions Card -->
+                    <div id="map-node-inspector" class="map-inspector-card" style="display: none;">
+                        <div class="map-inspector-header">
+                            <div>
+                                <span id="inspector-badge" class="badge badge-online"
+                                    style="font-size: 10px; margin-bottom: 4px;">DEVICE</span>
+                                <h4 id="inspector-title" style="margin: 0; font-size: 15px;">Unknown Host</h4>
+                            </div>
+                            <button type="button" id="close-inspector-btn" class="btn-glass"
+                                style="padding: 4px 8px; font-size: 11px;">&times;</button>
+                        </div>
+
+                        <div class="map-inspector-meta font-mono">
+                            <div><span>IP Address</span><strong id="inspector-ip">--</strong></div>
+                            <div><span>MAC Address</span><strong id="inspector-mac">--</strong></div>
+                            <div><span>Vendor / Type</span><strong id="inspector-vendor">--</strong></div>
+                            <div><span>Status</span><strong id="inspector-status">--</strong></div>
+                        </div>
+
+                        <div class="map-inspector-actions">
+                            <button type="button" class="btn-glass btn-glass-accent" data-map-action="ping">
+                                <i data-lucide="activity" style="width: 13px; height: 13px;"></i> Ping Host
+                            </button>
+                            <button type="button" class="btn-glass" data-map-action="ports">
+                                <i data-lucide="radar" style="width: 13px; height: 13px;"></i> Scan Ports
+                            </button>
+                            <button type="button" class="btn-glass" data-map-action="traceroute">
+                                <i data-lucide="route" style="width: 13px; height: 13px;"></i> Trace Route
+                            </button>
+                            <button type="button" class="btn-glass" data-map-action="inventory">
+                                <i data-lucide="shield-check" style="width: 13px; height: 13px;"></i> Edit / Trust
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -462,9 +627,14 @@
                         <h2 class="page-title">Analytics & Reports</h2>
                         <p class="page-description">Network performance statistics and downloadable audit reports.</p>
                     </div>
-                    <button id="generate-report-btn" class="btn-glass btn-glass-accent">
-                        <i data-lucide="file-text" style="width: 15px; height: 15px;"></i> Generate Full Report
-                    </button>
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: nowrap;">
+                        <button id="generate-report-btn" class="btn-glass">
+                            <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> Export TXT
+                        </button>
+                        <button id="export-pdf-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="file-down" style="width: 14px; height: 14px;"></i> Export PDF Report
+                        </button>
+                    </div>
                 </header>
 
                 <div class="dashboard-grid">
@@ -519,15 +689,146 @@
                 </div>
             </section>
 
+            <section id="pcap" class="page-section">
+                <header class="page-header">
+                    <div>
+                        <h2 class="page-title">Wireshark Packet Analyzer</h2>
+                        <p class="page-description">Inspect captured <code>.pcap</code> or <code>.pcapng</code> traffic
+                            traces for protocol distribution, top talkers, and packet-level anomalies.</p>
+                    </div>
+                    <div style="display: flex; gap: 10px; align-items: center;">
+                        <input type="file" id="pcap-file-input" accept=".pcap,.pcapng,.cap" style="display: none;">
+                        <button id="upload-pcap-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="upload" style="width: 14px; height: 14px;"></i> Load Wireshark Capture
+                        </button>
+                    </div>
+                </header>
+
+                <!-- Empty / Upload Prompt State -->
+                <div id="pcap-empty-state" class="panel" style="text-align: center; padding: 48px 24px;">
+                    <i data-lucide="file-search"
+                        style="width: 34px; height: 34px; color: var(--color-pink); margin-bottom: 12px;"></i>
+                    <h3 style="margin: 0 0 6px 0;">No Packet Capture Loaded</h3>
+                    <p
+                        style="font-size: 12.5px; color: var(--color-text-secondary); max-width: 520px; margin: 0 auto 18px auto;">
+                        Export a capture from Wireshark (<strong>File &rarr; Save As &rarr; .pcap / .pcapng</strong>)
+                        and load it here to decode OSI Layer 2–4 frames natively.
+                    </p>
+                    <button type="button" class="btn-glass"
+                        onclick="document.getElementById('pcap-file-input').click()">
+                        Select .pcap / .pcapng File
+                    </button>
+                </div>
+
+                <!-- Decoded Capture Dashboard -->
+                <div id="pcap-results-container" style="display: none;">
+                    <div class="metrics-grid">
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Total Packets</h4>
+                                <div class="metric-icon"><i data-lucide="layers"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-packets">0</div>
+                            <p class="metric-desc" id="pcap-stat-file">--</p>
+                        </div>
+
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Capture Volume</h4>
+                                <div class="metric-icon"><i data-lucide="hard-drive"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-bytes">0 KB</div>
+                            <p class="metric-desc" id="pcap-stat-avg">Avg -- B / packet</p>
+                        </div>
+
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Capture Window</h4>
+                                <div class="metric-icon"><i data-lucide="timer"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-duration">0.0 s</div>
+                            <p class="metric-desc" id="pcap-stat-pps">0 packets/sec</p>
+                        </div>
+
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Top Protocol</h4>
+                                <div class="metric-icon"><i data-lucide="cpu"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-top-proto" style="font-size: 1.5rem;">--</div>
+                            <p class="metric-desc" id="pcap-stat-format">Wireshark Trace</p>
+                        </div>
+                    </div>
+
+                    <!-- Security Observations Banner -->
+                    <div id="pcap-observations-list"
+                        style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px;"></div>
+
+                    <!-- Protocol Distribution & Top Talkers -->
+                    <div class="dashboard-grid" style="margin-bottom: 24px;">
+                        <div class="panel">
+                            <h3 class="panel-title" style="margin-bottom: 16px;">Protocol Breakdown</h3>
+                            <div style="height: 230px; position: relative;">
+                                <canvas id="pcap-protocol-chart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <h3 class="panel-title" style="margin-bottom: 16px;">Top Bandwidth Flows (Talkers)</h3>
+                            <div class="table-responsive">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Source &rarr; Destination</th>
+                                            <th>Packets</th>
+                                            <th>Bytes</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="pcap-talkers-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Decoded Frame Inspector -->
+                    <div class="panel table-panel">
+                        <div class="panel-header">
+                            <h3 class="panel-title">Decoded Frame Inspector (First 30 Packets)</h3>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>No.</th>
+                                        <th>Offset</th>
+                                        <th>Source</th>
+                                        <th>Destination</th>
+                                        <th>Protocol</th>
+                                        <th>Len</th>
+                                        <th>Frame Info</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="pcap-packets-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <section id="security" class="page-section">
                 <header class="page-header">
                     <div>
-                        <h2 class="page-title">Security Recommendations</h2>
-                        <p class="page-description">Automated threat modeling and network health observations.</p>
+                        <h1>Security Recommendations</h1>
+                        <p class="subtitle">Live port auditing, ARP integrity checks, and threat observations.</p>
                     </div>
-                    <button id="refresh-security-btn" class="btn-glass btn-glass-accent">
-                        <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i> Run Security Audit
-                    </button>
+                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: nowrap;">
+                        <div id="security-score-badge" class="security-score-badge">
+                            POSTURE SCORE: <strong id="security-score-val">--</strong>/100
+                        </div>
+                        <button id="refresh-security-btn" class="btn-glass">
+                            <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i> Run Security Audit
+                        </button>
+                    </div>
                 </header>
 
                 <div class="panel" style="background: transparent; border: none; padding: 0;">
