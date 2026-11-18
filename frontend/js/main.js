@@ -1565,6 +1565,163 @@ document.addEventListener('DOMContentLoaded', () => {
         URL.revokeObjectURL(url);
     });
 
+    // Branded PDF Report Export (Bonus Feature)
+    const exportPdfBtn = document.getElementById('export-pdf-btn');
+    if (exportPdfBtn) {
+        exportPdfBtn.addEventListener('click', async () => {
+            exportPdfBtn.disabled = true;
+            exportPdfBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Generating PDF...`;
+            lucide.createIcons();
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/reports/export/pdf`);
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || 'PDF export failed');
+                }
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Aurelis_Diagnostic_Report_${Date.now()}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } catch (err) {
+                console.error('PDF export error:', err);
+                alert('Failed to generate PDF report: ' + err.message);
+            } finally {
+                exportPdfBtn.disabled = false;
+                exportPdfBtn.innerHTML = `<i data-lucide="file-down" style="width: 14px; height: 14px;"></i> Export PDF Report`;
+                lucide.createIcons();
+            }
+        });
+    }
+
+    // ==========================================
+    // Wireshark PCAP / PCAPNG Packet Analyzer
+    // ==========================================
+    const uploadPcapBtn = document.getElementById('upload-pcap-btn');
+    const pcapFileInput = document.getElementById('pcap-file-input');
+    let pcapProtocolChartInstance = null;
+
+    if (uploadPcapBtn && pcapFileInput) {
+        uploadPcapBtn.addEventListener('click', () => pcapFileInput.click());
+
+        pcapFileInput.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+
+            uploadPcapBtn.disabled = true;
+            uploadPcapBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Decoding...`;
+            lucide.createIcons();
+
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const res = await fetch(`${API_BASE_URL}/pcap/analyze`, {
+                    method: 'POST',
+                    body: formData
+                });
+                const result = await res.json();
+
+                if (!result.success) {
+                    alert('Capture analysis error: ' + result.error);
+                    return;
+                }
+
+                const d = result.data;
+                document.getElementById('pcap-empty-state').style.display = 'none';
+                document.getElementById('pcap-results-container').style.display = 'block';
+
+                document.getElementById('pcap-stat-packets').textContent = d.total_packets.toLocaleString();
+                document.getElementById('pcap-stat-file').textContent = d.filename;
+                document.getElementById('pcap-stat-bytes').textContent = `${(d.total_bytes / 1024).toFixed(1)} KB`;
+                document.getElementById('pcap-stat-avg').textContent = `Avg ${d.avg_packet_size} B / packet`;
+                document.getElementById('pcap-stat-duration').textContent = `${d.duration_sec} s`;
+                document.getElementById('pcap-stat-pps').textContent = `${d.packets_per_sec} packets/sec`;
+
+                const protoEntries = Object.entries(d.protocols);
+                document.getElementById('pcap-stat-top-proto').textContent = protoEntries[0]?.[0] || '--';
+                document.getElementById('pcap-stat-format').textContent = `Wireshark ${d.format} Trace`;
+
+                // Security Observations
+                const obsContainer = document.getElementById('pcap-observations-list');
+                obsContainer.innerHTML = d.observations.map(obs => {
+                    const color = obs.severity === 'critical' ? '#FF6B8B' : obs.severity === 'warning' ? '#FFB347' : '#51A7F8';
+                    return `
+                        <div class="panel" style="padding: 14px 18px; border-left: 3px solid ${color};">
+                            <strong style="color: ${color}; display: block; margin-bottom: 4px;">${obs.title}</strong>
+                            <span style="font-size: 12px; opacity: 0.85;">${obs.detail}</span>
+                        </div>
+                    `;
+                }).join('');
+
+                // Protocol Doughnut Chart
+                const protoCanvas = document.getElementById('pcap-protocol-chart');
+                if (protoCanvas) {
+                    if (pcapProtocolChartInstance) pcapProtocolChartInstance.destroy();
+                    pcapProtocolChartInstance = new Chart(protoCanvas.getContext('2d'), {
+                        type: 'doughnut',
+                        data: {
+                            labels: protoEntries.map(([k]) => k),
+                            datasets: [{
+                                data: protoEntries.map(([, v]) => v),
+                                backgroundColor: ['#EA7B94', '#51A7F8', '#FFB347', '#A78BFA', '#34D399', '#94A3B8'],
+                                borderWidth: 0
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            cutout: '64%',
+                            plugins: {
+                                legend: {
+                                    position: 'right',
+                                    labels: { color: '#cbd5e1', font: { family: 'Space Mono', size: 11 } }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // Top Talkers Table
+                const talkersBody = document.getElementById('pcap-talkers-body');
+                talkersBody.innerHTML = d.top_talkers.map(t => `
+                    <tr>
+                        <td class="font-mono" style="font-size: 11.5px;">${t.flow}</td>
+                        <td class="font-mono">${t.packets}</td>
+                        <td class="font-mono">${(t.bytes / 1024).toFixed(2)} KB</td>
+                    </tr>
+                `).join('');
+
+                // Sample Packets Table
+                const packetsBody = document.getElementById('pcap-packets-body');
+                packetsBody.innerHTML = d.packets.map(p => `
+                    <tr>
+                        <td class="font-mono">${p.no}</td>
+                        <td class="font-mono" style="opacity: 0.7;">${p.time}</td>
+                        <td class="font-mono">${p.source}</td>
+                        <td class="font-mono">${p.destination}</td>
+                        <td><span class="badge badge-online">${p.protocol}</span></td>
+                        <td class="font-mono">${p.length}</td>
+                        <td class="font-mono" style="opacity: 0.85;">${p.info}</td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                console.error('PCAP upload error:', err);
+                alert('Failed to analyze capture file.');
+            } finally {
+                uploadPcapBtn.disabled = false;
+                uploadPcapBtn.innerHTML = `<i data-lucide="upload" style="width: 14px; height: 14px;"></i> Load Wireshark Capture`;
+                lucide.createIcons();
+                pcapFileInput.value = '';
+            }
+        });
+    }
+
     // Auto-fetch analytics when clicking the Reports tab
     const reportsNavBtn = document.querySelector('.nav-item[data-target="reports"]');
     if (reportsNavBtn) {

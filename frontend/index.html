@@ -85,6 +85,9 @@
                 <button class="nav-item" data-target="map">
                     <i data-lucide="network"></i> Network Map
                 </button>
+                <button class="nav-item" data-target="pcap">
+                    <i data-lucide="binary"></i> Packet Analyzer
+                </button>
             </nav>
 
             <nav class="nav-group">
@@ -538,9 +541,14 @@
                         <h2 class="page-title">Analytics & Reports</h2>
                         <p class="page-description">Network performance statistics and downloadable audit reports.</p>
                     </div>
-                    <button id="generate-report-btn" class="btn-glass btn-glass-accent">
-                        <i data-lucide="file-text" style="width: 15px; height: 15px;"></i> Generate Full Report
-                    </button>
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: nowrap;">
+                        <button id="generate-report-btn" class="btn-glass">
+                            <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> Export TXT
+                        </button>
+                        <button id="export-pdf-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="file-down" style="width: 14px; height: 14px;"></i> Export PDF Report
+                        </button>
+                    </div>
                 </header>
 
                 <div class="dashboard-grid">
@@ -589,6 +597,132 @@
                                             data...</td>
                                     </tr>
                                 </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="pcap" class="page-section">
+                <header class="page-header">
+                    <div>
+                        <h2 class="page-title">Wireshark Packet Analyzer</h2>
+                        <p class="page-description">Inspect captured <code>.pcap</code> or <code>.pcapng</code> traffic
+                            traces for protocol distribution, top talkers, and packet-level anomalies.</p>
+                    </div>
+                    <div style="display: flex; gap: 10px; align-items: center;">
+                        <input type="file" id="pcap-file-input" accept=".pcap,.pcapng,.cap" style="display: none;">
+                        <button id="upload-pcap-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="upload" style="width: 14px; height: 14px;"></i> Load Wireshark Capture
+                        </button>
+                    </div>
+                </header>
+
+                <!-- Empty / Upload Prompt State -->
+                <div id="pcap-empty-state" class="panel" style="text-align: center; padding: 48px 24px;">
+                    <i data-lucide="file-search"
+                        style="width: 34px; height: 34px; color: var(--color-pink); margin-bottom: 12px;"></i>
+                    <h3 style="margin: 0 0 6px 0;">No Packet Capture Loaded</h3>
+                    <p
+                        style="font-size: 12.5px; color: var(--color-text-secondary); max-width: 520px; margin: 0 auto 18px auto;">
+                        Export a capture from Wireshark (<strong>File &rarr; Save As &rarr; .pcap / .pcapng</strong>)
+                        and load it here to decode OSI Layer 2–4 frames natively.
+                    </p>
+                    <button type="button" class="btn-glass"
+                        onclick="document.getElementById('pcap-file-input').click()">
+                        Select .pcap / .pcapng File
+                    </button>
+                </div>
+
+                <!-- Decoded Capture Dashboard -->
+                <div id="pcap-results-container" style="display: none;">
+                    <div class="metrics-grid">
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Total Packets</h4>
+                                <div class="metric-icon"><i data-lucide="layers"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-packets">0</div>
+                            <p class="metric-desc" id="pcap-stat-file">--</p>
+                        </div>
+
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Capture Volume</h4>
+                                <div class="metric-icon"><i data-lucide="hard-drive"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-bytes">0 KB</div>
+                            <p class="metric-desc" id="pcap-stat-avg">Avg -- B / packet</p>
+                        </div>
+
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Capture Window</h4>
+                                <div class="metric-icon"><i data-lucide="timer"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-duration">0.0 s</div>
+                            <p class="metric-desc" id="pcap-stat-pps">0 packets/sec</p>
+                        </div>
+
+                        <div class="metric-card">
+                            <div class="metric-header">
+                                <h4 class="metric-title">Top Protocol</h4>
+                                <div class="metric-icon"><i data-lucide="cpu"></i></div>
+                            </div>
+                            <div class="metric-value" id="pcap-stat-top-proto" style="font-size: 1.5rem;">--</div>
+                            <p class="metric-desc" id="pcap-stat-format">Wireshark Trace</p>
+                        </div>
+                    </div>
+
+                    <!-- Security Observations Banner -->
+                    <div id="pcap-observations-list"
+                        style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px;"></div>
+
+                    <!-- Protocol Distribution & Top Talkers -->
+                    <div class="dashboard-grid" style="margin-bottom: 24px;">
+                        <div class="panel">
+                            <h3 class="panel-title" style="margin-bottom: 16px;">Protocol Breakdown</h3>
+                            <div style="height: 230px; position: relative;">
+                                <canvas id="pcap-protocol-chart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <h3 class="panel-title" style="margin-bottom: 16px;">Top Bandwidth Flows (Talkers)</h3>
+                            <div class="table-responsive">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Source &rarr; Destination</th>
+                                            <th>Packets</th>
+                                            <th>Bytes</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="pcap-talkers-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Decoded Frame Inspector -->
+                    <div class="panel table-panel">
+                        <div class="panel-header">
+                            <h3 class="panel-title">Decoded Frame Inspector (First 30 Packets)</h3>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>No.</th>
+                                        <th>Offset</th>
+                                        <th>Source</th>
+                                        <th>Destination</th>
+                                        <th>Protocol</th>
+                                        <th>Len</th>
+                                        <th>Frame Info</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="pcap-packets-body"></tbody>
                             </table>
                         </div>
                     </div>

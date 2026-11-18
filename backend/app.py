@@ -1,6 +1,6 @@
 import threading
 import time
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, Response
 from flask_cors import CORS
 from backend.feature_modules.network_discovery import get_local_network_info, discover_devices
 from backend.feature_modules.diagnostics import run_ping
@@ -8,6 +8,8 @@ from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, g
 from backend.feature_modules.device_classifier import classify_device
 from backend.feature_modules.port_scanner import (
     audit_network_ports, detect_arp_spoofing, scan_host_ports,)
+from backend.feature_modules.pdf_exporter import generate_audit_pdf
+from backend.feature_modules.pcap_analyzer import analyze_pcap_bytes
 
 app = Flask(__name__)
 # Enable CORS for all routes so the standalone frontend can access the API
@@ -264,8 +266,7 @@ def export_pings_csv():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
-@app.route("/api/security/alerts", methods=["GET"])
-def security_alerts():
+def _compute_security_audit():
     alerts = []
     score = 100
 
@@ -425,7 +426,65 @@ def security_alerts():
         score -= 5
 
     score = max(0, min(100, score))
+    return score, alerts
+
+
+@app.route("/api/security/alerts", methods=["GET"])
+def security_alerts():
+    score, alerts = _compute_security_audit()
     return jsonify({"success": True, "score": score, "data": alerts}), 200
+
+
+@app.route("/api/reports/export/pdf", methods=["GET"])
+def export_pdf_report():
+    """Bonus Feature: Download branded PDF Network Diagnostic & Security Report."""
+    try:
+        net_info = get_local_network_info()
+        with cache_lock:
+            devices = list(latest_scan_cache.get("devices", []))
+            gw_health = dict(latest_scan_cache.get("gateway_health", {"latency": 0.0, "loss": 0.0}))
+        stats = get_network_statistics()
+        score, alerts = _compute_security_audit()
+
+        pdf_bytes = generate_audit_pdf(
+            net_info=net_info,
+            devices=devices,
+            stats=stats,
+            security_alerts=alerts,
+            security_score=score,
+            gateway_health=gw_health,
+        )
+        filename = f"Aurelis_Diagnostic_Report_{int(time.time())}.pdf"
+        return Response(
+            pdf_bytes,
+            mimetype="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename={filename}"},
+        )
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
+
+
+@app.route("/api/pcap/analyze", methods=["POST"])
+def analyze_pcap_upload():
+    """Bonus Feature: Parse uploaded Wireshark .pcap / .pcapng capture files."""
+    if "file" not in request.files:
+        return jsonify({"success": False, "error": "No capture file uploaded."}), 400
+
+    uploaded = request.files["file"]
+    filename = uploaded.filename or "capture.pcap"
+    raw_bytes = uploaded.read()
+
+    if len(raw_bytes) > 25 * 1024 * 1024:
+        return jsonify({"success": False, "error": "Capture file exceeds 25 MB limit."}), 400
+
+    try:
+        analysis = analyze_pcap_bytes(raw_bytes, filename=filename)
+        return jsonify({"success": True, "data": analysis}), 200
+    except ValueError as val_err:
+        return jsonify({"success": False, "error": str(val_err)}), 400
+    except Exception as exc:
+        return jsonify({"success": False, "error": f"Failed to parse capture: {exc}"}), 500
+        
 
 @app.route('/api/reports/statistics', methods=['GET'])
 def reports_statistics():
