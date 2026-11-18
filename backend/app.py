@@ -3,7 +3,7 @@ import time
 from flask import Flask, jsonify, request, Response
 from flask_cors import CORS
 from backend.feature_modules.network_discovery import get_local_network_info, discover_devices
-from backend.feature_modules.diagnostics import run_ping
+from backend.feature_modules.diagnostics import run_ping, run_traceroute
 from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection
 from backend.feature_modules.device_classifier import classify_device
 from backend.feature_modules.port_scanner import (
@@ -484,7 +484,7 @@ def analyze_pcap_upload():
         return jsonify({"success": False, "error": str(val_err)}), 400
     except Exception as exc:
         return jsonify({"success": False, "error": f"Failed to parse capture: {exc}"}), 500
-        
+
 
 @app.route('/api/reports/statistics', methods=['GET'])
 def reports_statistics():
@@ -534,6 +534,24 @@ def network_performance_chart():
         }), 200
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route("/api/diagnostics/traceroute", methods=["POST"])
+def diagnostic_traceroute():
+    """Phase C: Execute hop-by-hop path traceroute to a LAN IP or external host."""
+    payload = request.get_json(silent=True) or {}
+    target = (payload.get("target") or "").strip()
+    max_hops = payload.get("max_hops", 15)
+
+    if not target:
+        return jsonify({"success": False, "error": "Target IP address or domain is required."}), 400
+
+    try:
+        result = run_traceroute(target, max_hops=max_hops)
+        if result.get("error"):
+            return jsonify({"success": False, "error": result["error"]}), 400
+        return jsonify({"success": True, "data": result}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
 
 if __name__ == '__main__':
     # Run the server on port 5000 with debug mode enabled for development

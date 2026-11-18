@@ -1969,6 +1969,165 @@ document.addEventListener('DOMContentLoaded', () => {
         navItems.forEach(item => item.addEventListener('click', hideScrollBell));
     }
 
+    // ==========================================
+    // Phase C: 3D Topology Click-to-Inspect Quick Actions
+    // ==========================================
+    let inspectedMapDevice = null;
+
+    window.openTopologyInspector = function (device) {
+        if (!device) return;
+        inspectedMapDevice = device;
+
+        const card = document.getElementById('map-node-inspector');
+        if (!card) return;
+
+        const isGateway = window.aurelisGatewayIp && device.ip_address === window.aurelisGatewayIp;
+        document.getElementById('inspector-badge').textContent = isGateway
+            ? 'GATEWAY ROUTER'
+            : (device.device_type || 'HOST').toUpperCase();
+        document.getElementById('inspector-title').textContent = device.hostname || device.ip_address || 'Unknown';
+        document.getElementById('inspector-ip').textContent = device.ip_address || '--';
+        document.getElementById('inspector-mac').textContent = device.mac_address || '--';
+        document.getElementById('inspector-vendor').textContent = device.vendor || 'Unknown Vendor';
+
+        const statusEl = document.getElementById('inspector-status');
+        const isOnline = (device.status || 'reachable').toLowerCase() === 'reachable';
+        statusEl.textContent = isOnline ? 'REACHABLE' : 'UNREACHABLE';
+        statusEl.style.color = isOnline ? 'var(--color-online, #34D399)' : '#FF6B8B';
+
+        card.style.display = 'block';
+        lucide.createIcons();
+    };
+
+    window.closeTopologyInspector = function () {
+        const card = document.getElementById('map-node-inspector');
+        if (card) card.style.display = 'none';
+        inspectedMapDevice = null;
+    };
+
+    document.getElementById('close-inspector-btn')?.addEventListener('click', window.closeTopologyInspector);
+
+    document.querySelectorAll('[data-map-action]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (!inspectedMapDevice?.ip_address) return;
+            const targetIp = inspectedMapDevice.ip_address;
+            const targetMac = inspectedMapDevice.mac_address;
+            const action = btn.dataset.mapAction;
+
+            if (action === 'inventory') {
+                document.querySelector('.nav-item[data-target="inventory"]')?.click();
+                if (targetMac && targetMac !== 'N/A') {
+                    setTimeout(() => openVerifyModal(targetMac), 60);
+                }
+                return;
+            }
+
+            // Switch to Network Diagnostics tab
+            document.querySelector('.nav-item[data-target="diagnostics"]')?.click();
+
+            if (action === 'ping') {
+                const pingInput = document.getElementById('ping-target-input');
+                if (pingInput) pingInput.value = targetIp;
+                document.getElementById('run-ping-btn')?.click();
+            } else if (action === 'ports') {
+                const portInput = document.getElementById('port-target-input');
+                if (portInput) portInput.value = targetIp;
+                document.getElementById('run-port-scan-btn')?.click();
+            } else if (action === 'traceroute') {
+                const trInput = document.getElementById('traceroute-target-input');
+                if (trInput) trInput.value = targetIp;
+                document.getElementById('traceroute-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            }
+        });
+    });
+
+    // ==========================================
+    // Phase C: Hop-by-Hop Traceroute Diagnostics
+    // ==========================================
+    document.querySelectorAll('.traceroute-preset').forEach((presetBtn) => {
+        presetBtn.addEventListener('click', () => {
+            const input = document.getElementById('traceroute-target-input');
+            if (!input) return;
+            input.value = presetBtn.dataset.target === 'gateway'
+                ? (window.aurelisGatewayIp || '192.168.1.1')
+                : presetBtn.dataset.target;
+        });
+    });
+
+    const tracerouteForm = document.getElementById('traceroute-form');
+    if (tracerouteForm) {
+        tracerouteForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const target = document.getElementById('traceroute-target-input')?.value.trim();
+            const maxHops = parseInt(document.getElementById('traceroute-hops-select')?.value || '15', 10);
+            const btn = document.getElementById('run-traceroute-btn');
+            const timeline = document.getElementById('traceroute-timeline');
+            const summaryBar = document.getElementById('traceroute-summary-bar');
+
+            if (!target || !timeline) return;
+
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Tracing...`;
+            timeline.innerHTML = `<div style="text-align:center; padding:24px; font-size:12.5px; opacity:0.8;">Tracing Layer 3 hops to <span class="font-mono">${target}</span>...</div>`;
+            lucide.createIcons();
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/diagnostics/traceroute`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target, max_hops: maxHops })
+                });
+                const result = await res.json();
+
+                if (!result.success) {
+                    timeline.innerHTML = `<div style="color:#FF6B8B; padding:16px; font-size:12.5px;">${result.error}</div>`;
+                    return;
+                }
+
+                const d = result.data;
+                summaryBar.style.display = 'flex';
+                document.getElementById('tr-meta-target').textContent = d.target;
+                document.getElementById('tr-meta-ip').textContent = d.resolved_ip || d.target;
+                document.getElementById('tr-meta-hops').textContent = d.hop_count;
+
+                const statusEl = document.getElementById('tr-meta-status');
+                statusEl.textContent = d.reached ? 'DESTINATION REACHED' : 'PARTIAL / ICMP FILTERED';
+                statusEl.style.color = d.reached ? 'var(--color-online, #34D399)' : '#FFB347';
+
+                if (!d.hops || d.hops.length === 0) {
+                    timeline.innerHTML = `<div style="padding:18px; text-align:center; opacity:0.75;">No hop responses recorded.</div>`;
+                    return;
+                }
+
+                const maxRtt = Math.max(...d.hops.map(h => h.avg_rtt_ms || 0), 10);
+                timeline.innerHTML = d.hops.map((h) => {
+                    const isTimeout = h.status === 'timeout';
+                    const pct = isTimeout ? 0 : Math.min(100, Math.max(8, Math.round(((h.avg_rtt_ms || 1) / maxRtt) * 100)));
+                    const rttLabel = isTimeout ? '* ms' : `${h.avg_rtt_ms} ms`;
+
+                    return `
+                        <div class="hop-row">
+                            <span class="hop-index">#${String(h.hop).padStart(2, '0')}</span>
+                            <span class="font-mono" style="${isTimeout ? 'opacity:0.45;' : ''}">${h.ip_address}</span>
+                            <span style="font-size:11px; opacity:0.75;">${h.zone}</span>
+                            <div class="hop-bar-track">
+                                <div class="hop-bar-fill" style="width:${pct}%; ${isTimeout ? 'opacity:0;' : ''}"></div>
+                            </div>
+                            <span class="font-mono" style="text-align:right; color:${isTimeout ? '#FFB347' : 'var(--color-text-primary)'};">${rttLabel}</span>
+                        </div>
+                    `;
+                }).join('');
+            } catch (err) {
+                console.error('Traceroute error:', err);
+                timeline.innerHTML = `<div style="color:#FF6B8B; padding:16px; font-size:12.5px;">Failed to communicate with traceroute service.</div>`;
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<i data-lucide="route" style="width: 14px; height: 14px;"></i> Trace Route`;
+                lucide.createIcons();
+            }
+        });
+    }
+
     initScrollBellIndicator();
 
     // Execute the fetch immediately when the app loads

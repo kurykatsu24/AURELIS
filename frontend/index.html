@@ -413,6 +413,57 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Hop-by-Hop Traceroute Panel -->
+                <div class="panel" style="margin-top: 24px;">
+                    <div class="panel-header" style="margin-bottom: 14px;">
+                        <div>
+                            <h3 class="panel-title">Hop-by-Hop Route Tracer</h3>
+                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 4px 0 0 0;">
+                                Trace every Layer 3 router hop and transit latency between this host and any LAN or WAN
+                                destination.
+                            </p>
+                        </div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button type="button" class="btn-glass traceroute-preset" data-target="gateway"
+                                style="padding: 5px 10px; font-size: 11px;">Gateway</button>
+                            <button type="button" class="btn-glass traceroute-preset" data-target="1.1.1.1"
+                                style="padding: 5px 10px; font-size: 11px;">1.1.1.1 (Cloudflare)</button>
+                            <button type="button" class="btn-glass traceroute-preset" data-target="8.8.8.8"
+                                style="padding: 5px 10px; font-size: 11px;">8.8.8.8 (Google DNS)</button>
+                        </div>
+                    </div>
+
+                    <form id="traceroute-form"
+                        style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px;">
+                        <input type="text" id="traceroute-target-input" class="form-input font-mono"
+                            placeholder="Enter IP or domain (e.g., 8.8.8.8 or 192.168.86.1)"
+                            style="flex: 1; min-width: 240px;" required>
+                        <select id="traceroute-hops-select" class="form-input font-mono" style="width: 150px;">
+                            <option value="10">Max 10 Hops</option>
+                            <option value="15" selected>Max 15 Hops</option>
+                            <option value="25">Max 25 Hops</option>
+                        </select>
+                        <button type="submit" id="run-traceroute-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="route" style="width: 14px; height: 14px;"></i> Trace Route
+                        </button>
+                    </form>
+
+                    <div id="traceroute-summary-bar"
+                        style="display: none; gap: 18px; flex-wrap: wrap; font-size: 12px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+                        <span>TARGET: <strong id="tr-meta-target" class="font-mono">--</strong></span>
+                        <span>RESOLVED: <strong id="tr-meta-ip" class="font-mono">--</strong></span>
+                        <span>TOTAL HOPS: <strong id="tr-meta-hops" class="font-mono">0</strong></span>
+                        <span>STATUS: <strong id="tr-meta-status" class="font-mono">--</strong></span>
+                    </div>
+
+                    <div id="traceroute-timeline" class="traceroute-timeline">
+                        <div
+                            style="text-align: center; padding: 24px; font-size: 12.5px; color: var(--color-text-secondary);">
+                            Enter a destination IP or domain above to map its hop-by-hop transit path.
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section id="map" class="page-section">
@@ -468,6 +519,41 @@
 
                     <!-- Tech Noir Hover Tooltip (Client Nodes Only) -->
                     <div id="map-tooltip" class="map-tooltip"></div>
+
+                    <!-- 3D Topology Click-to-Inspect Quick Actions Card -->
+                    <div id="map-node-inspector" class="map-inspector-card" style="display: none;">
+                        <div class="map-inspector-header">
+                            <div>
+                                <span id="inspector-badge" class="badge badge-online"
+                                    style="font-size: 10px; margin-bottom: 4px;">DEVICE</span>
+                                <h4 id="inspector-title" style="margin: 0; font-size: 15px;">Unknown Host</h4>
+                            </div>
+                            <button type="button" id="close-inspector-btn" class="btn-glass"
+                                style="padding: 4px 8px; font-size: 11px;">&times;</button>
+                        </div>
+
+                        <div class="map-inspector-meta font-mono">
+                            <div><span>IP Address</span><strong id="inspector-ip">--</strong></div>
+                            <div><span>MAC Address</span><strong id="inspector-mac">--</strong></div>
+                            <div><span>Vendor / Type</span><strong id="inspector-vendor">--</strong></div>
+                            <div><span>Status</span><strong id="inspector-status">--</strong></div>
+                        </div>
+
+                        <div class="map-inspector-actions">
+                            <button type="button" class="btn-glass btn-glass-accent" data-map-action="ping">
+                                <i data-lucide="activity" style="width: 13px; height: 13px;"></i> Ping Host
+                            </button>
+                            <button type="button" class="btn-glass" data-map-action="ports">
+                                <i data-lucide="radar" style="width: 13px; height: 13px;"></i> Scan Ports
+                            </button>
+                            <button type="button" class="btn-glass" data-map-action="traceroute">
+                                <i data-lucide="route" style="width: 13px; height: 13px;"></i> Trace Route
+                            </button>
+                            <button type="button" class="btn-glass" data-map-action="inventory">
+                                <i data-lucide="shield-check" style="width: 13px; height: 13px;"></i> Edit / Trust
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </section>
 

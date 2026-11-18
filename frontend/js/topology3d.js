@@ -75,6 +75,7 @@ class Topology3D {
         window.addEventListener('resize', this.onWindowResize.bind(this));
         this.container.addEventListener('mousemove', this.onMouseMove.bind(this));
         this.container.addEventListener('mouseleave', this.onMouseLeave.bind(this));
+        this.bindNodeClickEvents();
     }
 
     // --- Geometries & Materials ---
@@ -402,7 +403,7 @@ class Topology3D {
 
             // Gateway uses the permanent pin marker instead of hover state
             if (node && node.isGateway) {
-                this.container.style.cursor = 'default';
+                this.container.style.cursor = 'pointer';
                 this.hideTooltip();
                 if (this.hoveredNode) {
                     this.resetNodeScale(this.hoveredNode);
@@ -435,6 +436,41 @@ class Topology3D {
                 this.hoveredNode = null;
             }
         }
+    }
+
+    bindNodeClickEvents() {
+        let pointerDown = { x: 0, y: 0 };
+
+        this.canvas.addEventListener('pointerdown', (e) => {
+            pointerDown = { x: e.clientX, y: e.clientY };
+        });
+
+        this.canvas.addEventListener('pointerup', (e) => {
+            if (!this.isRunning) return;
+
+            const dx = Math.abs(e.clientX - pointerDown.x);
+            const dy = Math.abs(e.clientY - pointerDown.y);
+            if (dx > 6 || dy > 6) return;
+
+            const rect = this.canvas.getBoundingClientRect();
+            this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+            this.raycaster.setFromCamera(this.mouse, this.camera);
+
+            const hitTargets = this.nodes.map(n => n.mesh.children[0]);
+            const intersects = this.raycaster.intersectObjects(hitTargets, false);
+
+            if (intersects.length > 0) {
+                const hitMesh = intersects[0].object;
+                const node = this.nodes.find(n => n.mesh.children[0] === hitMesh);
+                if (node && typeof window.openTopologyInspector === 'function') {
+                    window.openTopologyInspector(node.data);
+                }
+            } else if (typeof window.closeTopologyInspector === 'function') {
+                window.closeTopologyInspector();
+            }
+        });
     }
 
     resetNodeScale(node) {
