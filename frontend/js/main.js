@@ -1,6 +1,12 @@
 document.addEventListener('DOMContentLoaded', () => {
-    // Initialize Lucide Icons
-    lucide.createIcons();
+    // Scoped Lucide icon hydration (avoids re-scanning all 8 tabs on every update)
+    function refreshIcons(root = document) {
+        if (!window.lucide) return;
+        lucide.createIcons(root === document ? {} : { root });
+    }
+
+    // Initial full-page Lucide hydration (runs once)
+    refreshIcons();
 
     // Dark/Light Mode Switcher Logic
     const themeToggleBtn = document.getElementById('theme-toggle');
@@ -9,7 +15,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!themeToggleBtn) return;
         const iconName = isLight ? 'sun' : 'moon';
         themeToggleBtn.innerHTML = `<i data-lucide="${iconName}"></i>`;
-        lucide.createIcons();
+        refreshIcons(themeToggleBtn);
     }
 
     const savedTheme = localStorage.getItem('aurelis-theme') || 'dark';
@@ -464,9 +470,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
                 row.querySelector('.verify-device-btn').addEventListener('click', () => openVerifyModal(device.mac_address));
                 tbodyElement.insertBefore(row, tbodyElement.children[index] || null);
+                refreshIcons(row);
             }
         });
-        lucide.createIcons();
     }
 
     function renderDevices() {
@@ -591,7 +597,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (scanBtn.dataset.btnState !== 'scanning') {
                 scanBtn.dataset.btnState = 'scanning';
                 scanBtn.innerHTML = `<i data-lucide="radar" class="map-scan-spinner" style="width: 15px; height: 15px;"></i> <span>Scanning (<span id="scan-btn-sec">${seconds}</span>s)</span>`;
-                lucide.createIcons();
+                refreshIcons(scanBtn);
             } else {
                 const secEl = document.getElementById('scan-btn-sec');
                 if (secEl) secEl.textContent = seconds;
@@ -603,7 +609,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (scanBtn.dataset.btnState !== 'resting') {
                 scanBtn.dataset.btnState = 'resting';
                 scanBtn.innerHTML = `<i data-lucide="clock" style="width: 14px; height: 14px;"></i> <span>Next scan in <span id="scan-btn-sec">${seconds}</span>s</span>`;
-                lucide.createIcons();
+                refreshIcons(scanBtn);
             } else {
                 const secEl = document.getElementById('scan-btn-sec');
                 if (secEl) secEl.textContent = seconds;
@@ -616,7 +622,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (scanBtn.dataset.btnState !== 'manual') {
                 scanBtn.dataset.btnState = 'manual';
                 scanBtn.innerHTML = `<i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Scan Network`;
-                lucide.createIcons();
+                refreshIcons(scanBtn);
             }
             if (deviceTracker.size === 0 && mapScanTitle && mapScanSub) {
                 mapScanTitle.textContent = 'No Topology Data Yet';
@@ -1008,7 +1014,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             runPortScanBtn.disabled = true;
             runPortScanBtn.innerHTML = `<i data-lucide="radar" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Scanning...`;
-            lucide.createIcons();
+            refreshIcons(runPortScanBtn);
 
             try {
                 const res = await fetch(`${API_BASE_URL}/diagnostics/ports`, {
@@ -1054,7 +1060,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 runPortScanBtn.disabled = false;
                 runPortScanBtn.innerHTML = `<i data-lucide="radar" style="width: 14px; height: 14px;"></i> Scan Ports`;
-                lucide.createIcons();
+                refreshIcons(runPortScanBtn);
             }
         });
     }
@@ -1164,7 +1170,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (refreshSecurityBtn) {
             refreshSecurityBtn.disabled = true;
             refreshSecurityBtn.innerHTML = `<i data-lucide="loader"></i> Auditing...`;
-            lucide.createIcons();
+            refreshIcons(refreshSecurityBtn);
         }
 
         try {
@@ -1219,7 +1225,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `;
                     securityAlertsContainer.appendChild(card);
                 });
-                lucide.createIcons();
+                refreshIcons(securityAlertsContainer);
 
                 const scoreValEl = document.getElementById('security-score-val');
                 const scoreBadgeEl = document.getElementById('security-score-badge');
@@ -1240,7 +1246,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (refreshSecurityBtn) {
                 refreshSecurityBtn.disabled = false;
                 refreshSecurityBtn.innerHTML = `<i data-lucide="shield-check"></i> Run Security Audit`;
-                lucide.createIcons();
+                refreshIcons(refreshSecurityBtn);
             }
         }
     }
@@ -1571,7 +1577,7 @@ document.addEventListener('DOMContentLoaded', () => {
         exportPdfBtn.addEventListener('click', async () => {
             exportPdfBtn.disabled = true;
             exportPdfBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Generating PDF...`;
-            lucide.createIcons();
+            refreshIcons(exportPdfBtn);
 
             try {
                 const res = await fetch(`${API_BASE_URL}/reports/export/pdf`);
@@ -1594,7 +1600,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 exportPdfBtn.disabled = false;
                 exportPdfBtn.innerHTML = `<i data-lucide="file-down" style="width: 14px; height: 14px;"></i> Export PDF Report`;
-                lucide.createIcons();
+                refreshIcons(exportPdfBtn);
             }
         });
     }
@@ -1615,7 +1621,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             uploadPcapBtn.disabled = true;
             uploadPcapBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Decoding...`;
-            lucide.createIcons();
+            refreshIcons(uploadPcapBtn);
 
             try {
                 const formData = new FormData();
@@ -1716,7 +1722,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 uploadPcapBtn.disabled = false;
                 uploadPcapBtn.innerHTML = `<i data-lucide="upload" style="width: 14px; height: 14px;"></i> Load Wireshark Capture`;
-                lucide.createIcons();
+                refreshIcons(uploadPcapBtn);
                 pcapFileInput.value = '';
             }
         });
@@ -1731,7 +1737,19 @@ document.addEventListener('DOMContentLoaded', () => {
     // System Settings Integration (Phase 8)
     const themeSelect = document.getElementById('setting-theme');
     const intervalSelect = document.getElementById('setting-interval');
+    const fxSelect = document.getElementById('setting-fx');
     const factoryResetBtn = document.getElementById('factory-reset-btn');
+
+    const savedFx = localStorage.getItem('aurelis-fx-mode') || 'full';
+    document.documentElement.setAttribute('data-fx', savedFx);
+    if (fxSelect) {
+        fxSelect.value = savedFx;
+        fxSelect.addEventListener('change', (e) => {
+            const mode = e.target.value;
+            document.documentElement.setAttribute('data-fx', mode);
+            localStorage.setItem('aurelis-fx-mode', mode);
+        });
+    }
 
     // Initialize Settings from Local Storage
     if (themeSelect && intervalSelect) {
@@ -1773,7 +1791,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!confirmed) return;
 
             factoryResetBtn.innerHTML = `<i data-lucide="loader"></i> Wiping Data...`;
-            lucide.createIcons();
+            refreshIcons(factoryResetBtn);
 
             try {
                 // Call the existing wipe endpoint we built earlier
@@ -1784,6 +1802,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Clear Local Storage
                     localStorage.removeItem('aurelis-theme');
                     localStorage.removeItem('aurelis-scan-interval');
+                    localStorage.removeItem('aurelis-fx-mode');
 
                     alert("Factory Reset complete. AURELIS will now reload.");
                     window.location.reload(); // Refresh the page to reset all memory states
@@ -1996,7 +2015,7 @@ document.addEventListener('DOMContentLoaded', () => {
         statusEl.style.color = isOnline ? 'var(--color-online, #34D399)' : '#FF6B8B';
 
         card.style.display = 'block';
-        lucide.createIcons();
+        refreshIcons(card);
     };
 
     window.closeTopologyInspector = function () {
@@ -2069,7 +2088,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.disabled = true;
             btn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Tracing...`;
             timeline.innerHTML = `<div style="text-align:center; padding:24px; font-size:12.5px; opacity:0.8;">Tracing Layer 3 hops to <span class="font-mono">${target}</span>...</div>`;
-            lucide.createIcons();
+            refreshIcons(btn);
 
             try {
                 const res = await fetch(`${API_BASE_URL}/diagnostics/traceroute`, {
@@ -2123,7 +2142,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = `<i data-lucide="route" style="width: 14px; height: 14px;"></i> Trace Route`;
-                lucide.createIcons();
+                refreshIcons(btn);
             }
         });
     }

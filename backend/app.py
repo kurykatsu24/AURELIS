@@ -554,5 +554,4 @@ def diagnostic_traceroute():
         return jsonify({"success": False, "error": str(exc)}), 500
 
 if __name__ == '__main__':
-    # Run the server on port 5000 with debug mode enabled for development
-    app.run(debug=True, host='127.0.0.1', port=5000)
+    app.run(host='127.0.0.1', port=5000, debug=True, use_reloader=False)

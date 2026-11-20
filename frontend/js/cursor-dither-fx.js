@@ -1,177 +1,111 @@
 /* ==========================================================================
-   AURELIS - 60fps Organic Dithered Flow Path & Cursor Glow Controller
+   AURELIS - Cursor-Following Water-Blob Dither Mask & Vector Cursor Controller
    ========================================================================== */
 
 document.addEventListener('DOMContentLoaded', () => {
-    const ditherCanvas = document.getElementById('aurelis-dither-canvas');
+    const ditherLayer = document.getElementById('aurelis-dither-layer');
     const cursorGlow = document.getElementById('aurelis-cursor-glow');
-    if (!ditherCanvas || !cursorGlow) return;
+    if (!cursorGlow) return;
 
-    const ctx = ditherCanvas.getContext('2d');
+    const INTERACTIVE_SELECTOR = 'button, a, select, input, .nav-item, tr[data-ip], .ip-dropdown-item, [role="button"]';
 
-    // Offscreen mask canvas (blurred organic shape) + crisp Bayer dither pattern
-    const maskCanvas = document.createElement('canvas');
-    const maskCtx = maskCanvas.getContext('2d');
-    let ditherPattern = null;
-
-    let width = (ditherCanvas.width = maskCanvas.width = window.innerWidth);
-    let height = (ditherCanvas.height = maskCanvas.height = window.innerHeight);
-
-    // Pointer tracking with smooth trailing flow
-    const pointer = {
-        targetX: width * 0.5,
-        targetY: height * 0.5,
-        flowX: width * 0.5,
-        flowY: height * 0.5,
-        active: false
+    const state = {
+        targetX: window.innerWidth * 0.45,
+        targetY: window.innerHeight * 0.35,
+        flowX: window.innerWidth * 0.45,
+        flowY: window.innerHeight * 0.35,
+        active: false,
+        rafId: null,
+        time: 0
     };
 
-    // Build crisp 4x4 Bayer ordered dither tile at ~80% white opacity
-    function rebuildDitherPattern() {
-        const styles = getComputedStyle(document.documentElement);
-        const dotColor = styles.getPropertyValue('--dither-color').trim() || '#ffffff';
-        const maxOpacity = parseFloat(styles.getPropertyValue('--dither-max-opacity')) || 0.8;
+    function isDitherEnabled() {
+        const mode = document.documentElement.getAttribute('data-fx') || 'full';
+        return Boolean(ditherLayer) && mode === 'full' && !document.hidden;
+    }
 
-        const tileSize = 16; // 4x4 matrix scaled 2x2px per pixel for clean visibility
-        const tile = document.createElement('canvas');
-        tile.width = tileSize;
-        tile.height = tileSize;
-        const tCtx = tile.getContext('2d');
+    function animateBlobMask() {
+        state.rafId = null;
+        if (!state.active || !isDitherEnabled()) return;
 
-        // Classic 4x4 Bayer threshold matrix (0..15)
-        const bayer4x4 = [
-            [0, 8, 2, 10],
-            [12, 4, 14, 6],
-            [3, 11, 1, 9],
-            [15, 7, 13, 5]
-        ];
+        state.time += 0.022;
 
-        tCtx.fillStyle = dotColor;
-        const step = 2;
-        for (let y = 0; y < tileSize; y += step) {
-            for (let x = 0; x < tileSize; x += step) {
-                const bx = (x / step) % 4;
-                const by = (y / step) % 4;
-                const threshold = bayer4x4[by][bx] / 16;
+        // Smooth fluid trailing lag behind the cursor
+        const dx = state.targetX - state.flowX;
+        const dy = state.targetY - state.flowY;
+        state.flowX += dx * 0.09;
+        state.flowY += dy * 0.09;
 
-                // Keep sparse, airy tech-noir dither density while honoring ~80% dot opacity
-                if (threshold < 0.48) {
-                    tCtx.globalAlpha = maxOpacity * (1 - threshold * 0.35);
-                    tCtx.fillRect(x, y, 1.5, 1.5);
-                }
+        // Organic water-blob stretch (undulates + elongates along movement direction)
+        const baseW = Math.max(460, window.innerWidth * 0.44);
+        const baseH = Math.max(320, window.innerHeight * 0.38);
+
+        const waveW = Math.sin(state.time) * 58 + Math.cos(state.time * 1.45) * 32;
+        const waveH = Math.cos(state.time * 0.9) * 44 - Math.sin(state.time * 1.3) * 26;
+        const velStretchX = Math.min(110, Math.abs(dx) * 0.32);
+        const velStretchY = Math.min(85, Math.abs(dy) * 0.32);
+
+        const blobW = baseW + waveW + velStretchX;
+        const blobH = baseH + waveH + velStretchY;
+
+        // Slight organic offset so the water blob sloshes naturally around the pointer
+        const sloshX = Math.sin(state.time * 0.8) * 18;
+        const sloshY = Math.cos(state.time * 0.75) * 14;
+
+        const maskX = (state.flowX + sloshX - blobW * 0.5).toFixed(1);
+        const maskY = (state.flowY + sloshY - blobH * 0.5).toFixed(1);
+
+        // Move & stretch ONLY the mask — the crosshatched background stays locked in place
+        ditherLayer.style.webkitMaskSize = `${blobW.toFixed(1)}px ${blobH.toFixed(1)}px`;
+        ditherLayer.style.maskSize = `${blobW.toFixed(1)}px ${blobH.toFixed(1)}px`;
+        ditherLayer.style.webkitMaskPosition = `${maskX}px ${maskY}px`;
+        ditherLayer.style.maskPosition = `${maskX}px ${maskY}px`;
+
+        state.rafId = requestAnimationFrame(animateBlobMask);
+    }
+
+    function startLoop() {
+        if (!state.rafId && state.active && isDitherEnabled()) {
+            state.rafId = requestAnimationFrame(animateBlobMask);
+        }
+    }
+
+    window.addEventListener('pointermove', (e) => {
+        state.targetX = e.clientX;
+        state.targetY = e.clientY;
+
+        cursorGlow.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+
+        if (!state.active) {
+            state.active = true;
+            state.flowX = e.clientX;
+            state.flowY = e.clientY;
+            document.documentElement.classList.add('has-custom-cursor');
+            cursorGlow.classList.add('is-active');
+            if (ditherLayer && isDitherEnabled()) {
+                ditherLayer.classList.add('is-active');
             }
         }
 
-        ditherPattern = ctx.createPattern(tile, 'repeat');
-    }
+        startLoop();
+    }, { passive: true });
 
-    rebuildDitherPattern();
-
-    // Sync pattern color automatically when Dark/Light theme toggles
-    const themeObserver = new MutationObserver(() => rebuildDitherPattern());
-    themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-theme']
-    });
-
-    window.addEventListener('resize', () => {
-        width = ditherCanvas.width = maskCanvas.width = window.innerWidth;
-        height = ditherCanvas.height = maskCanvas.height = window.innerHeight;
-    });
-
-    window.addEventListener('pointermove', (e) => {
-        pointer.targetX = e.clientX;
-        pointer.targetY = e.clientY;
-
-        // Anchor SVG arrow tip directly to (clientX, clientY)
-        cursorGlow.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
-
-        // Subtle glow intensification over interactive controls
-        const isInteractive = e.target && e.target.closest('button, a, select, input, .nav-item, tr[data-ip], [role="button"]');
+    document.addEventListener('mouseover', (e) => {
+        if (!state.active) return;
+        const isInteractive = e.target && e.target.closest(INTERACTIVE_SELECTOR);
         cursorGlow.classList.toggle('is-hovering', Boolean(isInteractive));
-
-        if (!pointer.active) {
-            pointer.active = true;
-            pointer.flowX = e.clientX;
-            pointer.flowY = e.clientY;
-            document.documentElement.classList.add('has-custom-cursor');
-            ditherCanvas.classList.add('is-active');
-            cursorGlow.classList.add('is-active');
-        }
     }, { passive: true });
 
     document.addEventListener('mouseleave', () => {
-        pointer.active = false;
+        state.active = false;
         document.documentElement.classList.remove('has-custom-cursor');
-        ditherCanvas.classList.remove('is-active');
         cursorGlow.classList.remove('is-active', 'is-hovering');
+        if (ditherLayer) ditherLayer.classList.remove('is-active');
     });
 
-    // Organic flowing irregular mask + crisp dither composite loop
-    let time = 0;
-    function render() {
-        time += 0.018;
-
-        if (pointer.active) {
-            // Smooth fluid lag so the dither path flows organically behind cursor movement
-            pointer.flowX += (pointer.targetX - pointer.flowX) * 0.09;
-            pointer.flowY += (pointer.targetY - pointer.flowY) * 0.09;
-
-            // Radius ~35-42% of smaller viewport dimension
-            const baseRadius = Math.min(width, height) * 0.38;
-
-            // 1. Draw feathered, blurred irregular organic blob onto offscreen maskCanvas
-            maskCtx.clearRect(0, 0, width, height);
-            maskCtx.save();
-            maskCtx.filter = 'blur(80px)'; // Layer Blur soft edges
-
-            const grad = maskCtx.createRadialGradient(
-                pointer.flowX, pointer.flowY, baseRadius * 0.08,
-                pointer.flowX, pointer.flowY, baseRadius * 1.15
-            );
-            grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-            grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.72)');
-            grad.addColorStop(0.78, 'rgba(255, 255, 255, 0.22)');
-            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-
-            maskCtx.fillStyle = grad;
-            maskCtx.beginPath();
-
-            // Multi-harmonic polar wave creates an irregular, non-circular organic silhouette
-            const points = 48;
-            for (let i = 0; i <= points; i++) {
-                const angle = (i / points) * Math.PI * 2;
-                const warp =
-                    1 +
-                    0.22 * Math.sin(3 * angle + time) +
-                    0.16 * Math.cos(5 * angle - time * 1.35) +
-                    0.11 * Math.sin(2 * angle + time * 0.75);
-
-                const r = baseRadius * warp;
-                // Slight elliptical stretch for a directional flow feel
-                const x = pointer.flowX + Math.cos(angle) * r * 1.12;
-                const y = pointer.flowY + Math.sin(angle) * r * 0.92;
-
-                if (i === 0) maskCtx.moveTo(x, y);
-                else maskCtx.lineTo(x, y);
-            }
-
-            maskCtx.closePath();
-            maskCtx.fill();
-            maskCtx.restore();
-
-            // 2. Composite crisp dither pattern inside the blurred irregular mask
-            ctx.clearRect(0, 0, width, height);
-            ctx.globalCompositeOperation = 'source-over';
-            ctx.drawImage(maskCanvas, 0, 0);
-
-            ctx.globalCompositeOperation = 'source-in';
-            ctx.fillStyle = ditherPattern;
-            ctx.fillRect(0, 0, width, height);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && state.active) {
+            startLoop();
         }
-
-        requestAnimationFrame(render);
-    }
-
-    requestAnimationFrame(render);
+    });
 });

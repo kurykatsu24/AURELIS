@@ -1,14 +1,17 @@
 /* ==========================================================================
-   AURELIS - Dual-Layer Dithered Flow Path & Cursor Micro-Interaction Glow
+   AURELIS - Stationary Checkerboard Crosshatch + Cursor Water-Blob Mask
    ========================================================================== */
 
 :root {
-    /* Dither Controls (Dark Mode / Default) */
-    --dither-color: #ffc9d6;
-    --dither-max-opacity: 0.35;
-    --dither-blend-mode: hard-light;
+    /* Exact Figma Checkerboard: Alternating Large Bright '+' & Small Dim '+' (1px Crisp) */
+    --dither-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cg fill='%23FFFFFF'%3E%3Crect x='3' y='2' width='1' height='3' fill-opacity='0.38'/%3E%3Crect x='2' y='3' width='3' height='1' fill-opacity='0.38'/%3E%3Crect x='9' y='1' width='1' height='5' fill-opacity='0.88'/%3E%3Crect x='7' y='3' width='5' height='1' fill-opacity='0.88'/%3E%3Crect x='3' y='7' width='1' height='5' fill-opacity='0.88'/%3E%3Crect x='1' y='9' width='5' height='1' fill-opacity='0.88'/%3E%3Crect x='9' y='8' width='1' height='3' fill-opacity='0.38'/%3E%3Crect x='8' y='9' width='3' height='1' fill-opacity='0.38'/%3E%3C/g%3E%3C/svg%3E");
+    --dither-blend-mode: overlay;
+    --dither-opacity: 0.92;
 
-    /* Cursor Arrow & Silhouette Glow Controls */
+    /* Irregular Organic Water-Blob Clipping Mask (Soft Layer Blur, Zero Box Cutoff) */
+    --dither-blob-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='600' viewBox='0 0 900 600'%3E%3Cdefs%3E%3Cfilter id='b' x='-30%25' y='-30%25' width='160%25' height='160%25'%3E%3CfeGaussianBlur stdDeviation='34'/%3E%3C/filter%3E%3C/defs%3E%3Cpath filter='url(%23b)' fill='%23FFFFFF' d='M235,175 C305,135 375,185 455,165 C535,145 625,130 685,175 C745,220 755,345 705,385 C655,425 615,325 545,335 C475,345 445,405 355,405 C265,405 185,365 175,285 C165,225 185,205 235,175 Z'/%3E%3C/svg%3E");
+
+    /* Crisp Foreground Vector Cursor Arrow & Halo Controls */
     --cursor-fill: #EAE8E6;
     --cursor-stroke: #742c3d;
     --cursor-glow-inner: rgba(255, 255, 255, 0.72);
@@ -17,10 +20,9 @@
 }
 
 [data-theme="light"] {
-    /* Dither Controls (Light Mode) */
-    --dither-color: #bd415e;
-    --dither-max-opacity: 0.55;
-    --dither-blend-mode: multiply;
+    --dither-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cg fill='%23742c3d'%3E%3Crect x='3' y='2' width='1' height='3' fill-opacity='0.32'/%3E%3Crect x='2' y='3' width='3' height='1' fill-opacity='0.32'/%3E%3Crect x='9' y='1' width='1' height='5' fill-opacity='0.78'/%3E%3Crect x='7' y='3' width='5' height='1' fill-opacity='0.78'/%3E%3Crect x='3' y='7' width='1' height='5' fill-opacity='0.78'/%3E%3Crect x='1' y='9' width='5' height='1' fill-opacity='0.78'/%3E%3Crect x='9' y='8' width='1' height='3' fill-opacity='0.32'/%3E%3Crect x='8' y='9' width='3' height='1' fill-opacity='0.32'/%3E%3C/g%3E%3C/svg%3E");
+    --dither-blend-mode: overlay;
+    --dither-opacity: 0.55;
 
     --cursor-fill: #FFFFFF;
     --cursor-stroke: #121319;
@@ -28,7 +30,7 @@
     --cursor-glow-outer: rgba(234, 123, 148, 0.3);
 }
 
-/* Hide OS cursor on fine-pointer desktops once custom cursor is active */
+/* Hide OS cursor on fine-pointer desktops once custom vector cursor is active */
 @media (hover: hover) and (pointer: fine) {
 
     html.has-custom-cursor,
@@ -37,30 +39,45 @@
     }
 }
 
-/* Layer 1: Background Irregular Dithered Flow Path (Behind Cards & Sidebar) */
-#aurelis-dither-canvas {
+/* Layer 1: Stationary Crosshatched Overlay with Cursor-Following Water-Blob Mask */
+#aurelis-dither-layer {
     position: fixed;
     inset: 0;
-    width: 100vw;
-    height: 100vh;
-    z-index: 0;
+    z-index: -1;
     pointer-events: none;
+
+    /* Stationary crosshatch pattern — NEVER moves or stretches */
+    background-image: var(--dither-tile);
+    background-repeat: repeat;
+    background-size: 10px 10px;
+    /* Default is 12px 12px — raise to widen, lower (e.g. 8px 8px) for finer dither */
+    background-position: 0 0;
     mix-blend-mode: var(--dither-blend-mode);
+
+    /* Only this blurred water-blob mask moves & stretches with the cursor */
+    -webkit-mask-image: var(--dither-blob-mask);
+    mask-image: var(--dither-blob-mask);
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-size: 620px 420px;
+    mask-size: 620px 420px;
+    -webkit-mask-position: 220px 80px;
+    mask-position: 220px 80px;
+
     opacity: 0;
-    transition: opacity 0.45s ease;
+    transition: opacity 0.4s ease;
 }
 
-#aurelis-dither-canvas.is-active {
-    opacity: 1;
+#aurelis-dither-layer.is-active {
+    opacity: var(--dither-opacity);
 }
 
-/* Layer 2: Foreground Glowing Cursor Arrow (Above All UI Cards, Panels & Nav) */
+/* Layer 2: Crisp Foreground Vector Cursor Arrow */
 #aurelis-cursor-glow {
     position: fixed;
     top: 0;
     left: 0;
     margin-left: -2px;
-    /* Aligns SVG tip (2,2) pixel-exact to OS click point */
     margin-top: -2px;
     z-index: 99999;
     pointer-events: none;
@@ -77,7 +94,6 @@
     transition: transform 0.15s ease, filter 0.2s ease;
 }
 
-/* Subtle glow boost when hovering interactive buttons, links, or nav items */
 #aurelis-cursor-glow.is-hovering svg {
     transform: scale(1.06);
     filter:
@@ -88,10 +104,17 @@
     opacity: 1;
 }
 
-/* Disable on touch-only devices */
+/* Respect FX Mode Settings & Touch Devices */
+[data-fx="reduced"] #aurelis-dither-layer,
+[data-fx="off"] #aurelis-dither-layer,
+[data-fx="off"] .atmospheric-glow {
+    display: none !important;
+}
+
+
 @media (hover: none) and (pointer: coarse) {
 
-    #aurelis-dither-canvas,
+    #aurelis-dither-layer,
     #aurelis-cursor-glow {
         display: none;
     }

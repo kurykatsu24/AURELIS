@@ -19,7 +19,6 @@
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
     <!-- Three.js 3D Engine & Tweening for Isometric Animations -->
@@ -31,8 +30,8 @@
     <!-- Atmospheric animated background glow -->
     <div class="atmospheric-glow"></div>
 
-    <!-- Interactive Dithered Flow Path (Background) & Cursor Glow (Foreground) -->
-    <canvas id="aurelis-dither-canvas" aria-hidden="true"></canvas>
+    <!-- Micro Cross-Stitch Dither Spotlight (Background) & Vector Cursor Glow (Foreground) -->
+    <div id="aurelis-dither-layer" aria-hidden="true"></div>
     <div id="aurelis-cursor-glow" aria-hidden="true">
         <svg width="24" height="26" viewBox="0 0 24 26" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M2 2L2 20.5L6.8 16.1L10.1 23.3L13.1 22.0L9.8 14.8L16.3 14.8L2 2Z" fill="var(--cursor-fill)"
@@ -863,6 +862,16 @@
                             <select id="setting-theme" class="panel-select" style="width: 100%; padding: 10px;">
                                 <option value="dark">Tech Noir (Dark Mode)</option>
                                 <option value="light">Luxury Light (Light Mode)</option>
+                            </select>
+                        </div>
+                        <div style="margin-bottom: 8px;">
+                            <label
+                                style="display: block; margin-bottom: 8px; font-size: 13px; color: var(--color-text-secondary);">Ambient
+                                &amp; Crosshair FX</label>
+                            <select id="setting-fx" class="panel-select" style="width: 100%; padding: 10px;">
+                                <option value="full">Full FX (Crosshair Dither + Ambient Glow)</option>
+                                <option value="reduced">Balanced (Static Ambient Glow Only)</option>
+                                <option value="off">Performance Mode (Disable Background FX)</option>
                             </select>
                         </div>
                     </div>
