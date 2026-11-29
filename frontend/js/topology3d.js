@@ -6,6 +6,9 @@ class Topology3D {
         this.container = document.getElementById(containerId);
         this.canvas = this.container.querySelector('canvas');
         this.tooltip = document.getElementById('map-tooltip');
+        this.pinMarker = document.getElementById('router-pin-marker');
+        this._lastPinX = null;
+        this._lastPinY = null;
 
         this.scene = null;
         this.camera = null;
@@ -16,6 +19,8 @@ class Topology3D {
         this.nodes = [];
         this.links = [];
         this.hoveredNode = null;
+        this.sharedTextures = { gatewayGlow: null, clientGlow: null };
+        this.sharedGeometries = {};
 
         // Animation loop control
         this.animationFrameId = null;
@@ -57,7 +62,7 @@ class Topology3D {
             alpha: true
         });
         this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
-        this.renderer.setPixelRatio(window.devicePixelRatio);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
         // 4. Lighting (Atmospheric Tech Noir)
         const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
@@ -78,13 +83,64 @@ class Topology3D {
         this.bindNodeClickEvents();
     }
 
-    // --- Geometries & Materials ---
+    // --- Shared Resource Caches & Geometries ---
+
+    getSharedGlowTexture(kind) {
+        if (this.sharedTextures[kind]) return this.sharedTextures[kind];
+
+        const glowCanvas = document.createElement('canvas');
+        glowCanvas.width = 128;
+        glowCanvas.height = 128;
+        const ctx = glowCanvas.getContext('2d');
+        const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+
+        if (kind === 'gatewayGlow') {
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
+            gradient.addColorStop(0.1, 'rgba(255, 255, 255, 0.35)');
+            gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.05)');
+            gradient.addColorStop(1, 'rgba(255,255,255,0)');
+        } else {
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 0.60)');
+            gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.25)');
+            gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.05)');
+            gradient.addColorStop(1, 'rgba(255,255,255,0)');
+        }
+
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 128, 128);
+        const tex = new THREE.CanvasTexture(glowCanvas);
+        this.sharedTextures[kind] = tex;
+        return tex;
+    }
+
+    getSharedGeometry(kind) {
+        if (this.sharedGeometries[kind]) return this.sharedGeometries[kind];
+
+        let geo;
+        if (kind === 'gateway') {
+            geo = new THREE.CylinderGeometry(14, 14, 6, 32);
+        } else if (kind === 'gatewayEdges') {
+            geo = new THREE.EdgesGeometry(this.getSharedGeometry('gateway'));
+        } else if (kind === 'pyramid') {
+            geo = new THREE.ConeGeometry(7.5, 11, 4);
+            geo.rotateY(Math.PI / 4);
+        } else if (kind === 'pyramidEdges') {
+            geo = new THREE.EdgesGeometry(this.getSharedGeometry('pyramid'));
+        } else if (kind === 'cube') {
+            geo = new THREE.BoxGeometry(10, 10, 10);
+        } else if (kind === 'cubeEdges') {
+            geo = new THREE.EdgesGeometry(this.getSharedGeometry('cube'));
+        }
+
+        this.sharedGeometries[kind] = geo;
+        return geo;
+    }
 
     createGatewayNode() {
         const group = new THREE.Group();
 
         // The squashed cylinder (Router)
-        const geometry = new THREE.CylinderGeometry(14, 14, 6, 32);
+        const geometry = this.getSharedGeometry('gateway');
 
         // Custom material to mimic the Figma pink gradient
         const material = new THREE.MeshPhongMaterial({
@@ -94,25 +150,18 @@ class Topology3D {
             shininess: 100
         });
         const mesh = new THREE.Mesh(geometry, material);
+        mesh.userData.sharedGeometry = true;
 
         // Add white outline (EdgesGeometry)
-        const edges = new THREE.EdgesGeometry(geometry);
+        const edges = this.getSharedGeometry('gatewayEdges');
         const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
         const outline = new THREE.LineSegments(edges, lineMat);
+        outline.userData.sharedGeometry = true;
 
-        // Add white outer glow (Sprite)
-        const glowCanvas = document.createElement('canvas');
-        glowCanvas.width = 128; glowCanvas.height = 128;
-        const ctx = glowCanvas.getContext('2d');
-        const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
-        gradient.addColorStop(0.1, 'rgba(255, 255, 255, 0.35)');
-        gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.05)');
-        gradient.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, 128, 128);
-        const glowTex = new THREE.CanvasTexture(glowCanvas);
+        // Add white outer glow (Shared cached Sprite texture)
+        const glowTex = this.getSharedGlowTexture('gatewayGlow');
         const glowMat = new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending });
+        glowMat.userData.sharedMap = true;
         const glow = new THREE.Sprite(glowMat);
         glow.scale.set(45, 45, 1);
 
@@ -128,13 +177,7 @@ class Topology3D {
         const isRandomized = (deviceType === 'randomized');
 
         // 4-sided Pyramid for Randomized MACs; Isometric Cube for identified devices
-        const geometry = isRandomized
-            ? new THREE.ConeGeometry(7.5, 11, 4)
-            : new THREE.BoxGeometry(10, 10, 10);
-
-        if (isRandomized) {
-            geometry.rotateY(Math.PI / 4); // Align pyramid base edges with isometric grid
-        }
+        const geometry = this.getSharedGeometry(isRandomized ? 'pyramid' : 'cube');
 
         const vertexShader = `
             varying vec2 vUv;
@@ -214,25 +257,18 @@ class Topology3D {
         });
 
         const mesh = new THREE.Mesh(geometry, material);
+        mesh.userData.sharedGeometry = true;
 
         // Crisp white wireframe edge outline
-        const edges = new THREE.EdgesGeometry(geometry);
+        const edges = this.getSharedGeometry(isRandomized ? 'pyramidEdges' : 'cubeEdges');
         const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: isRandomized ? 0.95 : 0.8 });
         const outline = new THREE.LineSegments(edges, lineMat);
+        outline.userData.sharedGeometry = true;
 
-        // Outer glow sprite
-        const glowCanvas = document.createElement('canvas');
-        glowCanvas.width = 128; glowCanvas.height = 128;
-        const ctx = glowCanvas.getContext('2d');
-        const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.60)');
-        gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.25)');
-        gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.05)');
-        gradient.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, 128, 128);
-        const glowTex = new THREE.CanvasTexture(glowCanvas);
+        // Outer glow sprite (shared cached CanvasTexture)
+        const glowTex = this.getSharedGlowTexture('clientGlow');
         const glowMat = new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending });
+        glowMat.userData.sharedMap = true;
         const glow = new THREE.Sprite(glowMat);
         glow.scale.set(35, 35, 1);
 
@@ -242,12 +278,38 @@ class Topology3D {
         return group;
     }
 
-    buildGraph(devices) {
-        // Clear existing scene
-        this.nodes.forEach(n => this.scene.remove(n.mesh));
-        this.links.forEach(l => this.scene.remove(l));
+    disposeSceneObjects() {
+        this.nodes.forEach(n => {
+            n.mesh.traverse(child => {
+                if (child.geometry && !child.userData?.sharedGeometry) {
+                    child.geometry.dispose();
+                }
+                if (child.material) {
+                    const mats = Array.isArray(child.material) ? child.material : [child.material];
+                    mats.forEach(m => {
+                        if (m.map && !m.userData?.sharedMap) {
+                            m.map.dispose();
+                        }
+                        m.dispose();
+                    });
+                }
+            });
+            this.scene.remove(n.mesh);
+        });
+        this.links.forEach(l => {
+            if (l.geometry) l.geometry.dispose();
+            if (l.material) l.material.dispose();
+            this.scene.remove(l);
+        });
         this.nodes = [];
         this.links = [];
+        this._lastPinX = null;
+        this._lastPinY = null;
+    }
+
+    buildGraph(devices) {
+        // Dispose and clear existing scene resources
+        this.disposeSceneObjects();
 
         if (!devices || devices.length === 0) return;
 
@@ -297,7 +359,7 @@ class Topology3D {
         const routerNameEl = document.getElementById('map-router-name');
         const routerIpEl = document.getElementById('map-router-ip');
         const pinTitleEl = document.getElementById('router-pin-title');
-        const pinMarkerEl = document.getElementById('router-pin-marker');
+        const pinMarkerEl = this.pinMarker;
 
         const routerLabel = (gatewayData.hostname && gatewayData.hostname !== 'Unknown')
             ? gatewayData.hostname
@@ -418,14 +480,14 @@ class Topology3D {
                 if (this.hoveredNode) this.resetNodeScale(this.hoveredNode);
 
                 this.hoveredNode = node;
-                this.showTooltip(event, node);
+                this.showTooltip(event, node, rect);
 
                 new TWEEN.Tween(node.mesh.scale)
                     .to({ x: 1.15, y: 1.15, z: 1.15 }, 200)
                     .easing(TWEEN.Easing.Quadratic.Out)
                     .start();
             } else if (node) {
-                this.updateTooltipPosition(event);
+                this.updateTooltipPosition(event, rect);
             }
         } else {
             this.container.style.cursor = 'default';
@@ -491,7 +553,7 @@ class Topology3D {
         }
     }
 
-    showTooltip(event, node) {
+    showTooltip(event, node, cachedRect = null) {
         const typeLabels = {
             mobile: 'PHONE / TABLET',
             laptop: 'LAPTOP / PC',
@@ -511,11 +573,11 @@ class Topology3D {
             </div>
         `;
         this.tooltip.style.display = 'block';
-        this.updateTooltipPosition(event);
+        this.updateTooltipPosition(event, cachedRect);
     }
 
-    updateTooltipPosition(event) {
-        const rect = this.canvas.getBoundingClientRect();
+    updateTooltipPosition(event, cachedRect = null) {
+        const rect = cachedRect || this.canvas.getBoundingClientRect();
         const mouseX = event.clientX - rect.left;
         const mouseY = event.clientY - rect.top;
 
@@ -603,15 +665,17 @@ class Topology3D {
             const time = Date.now() * 0.001;
             this.nodes[0].mesh.position.y = this.gatewayBaseY + Math.sin(time * 2) * 2;
 
-            // Project 3D Router top-center to 2D pixel coords for the pinned label
-            const pinMarker = document.getElementById('router-pin-marker');
-            if (pinMarker && this.canvas.clientWidth > 0) {
+            // Project 3D Router top-center to 2D pixel coords using cached element + GPU translate3d
+            if (this.pinMarker && this.canvas.clientWidth > 0) {
                 const anchor = new THREE.Vector3(0, this.nodes[0].mesh.position.y + 7, 0);
                 anchor.project(this.camera);
-                const screenX = (anchor.x * 0.5 + 0.5) * this.canvas.clientWidth;
-                const screenY = (-anchor.y * 0.5 + 0.5) * this.canvas.clientHeight;
-                pinMarker.style.left = `${screenX}px`;
-                pinMarker.style.top = `${screenY}px`;
+                const screenX = Math.round(((anchor.x * 0.5 + 0.5) * this.canvas.clientWidth) * 10) / 10;
+                const screenY = Math.round(((-anchor.y * 0.5 + 0.5) * this.canvas.clientHeight) * 10) / 10;
+                if (screenX !== this._lastPinX || screenY !== this._lastPinY) {
+                    this._lastPinX = screenX;
+                    this._lastPinY = screenY;
+                    this.pinMarker.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -100%)`;
+                }
             }
         }
 

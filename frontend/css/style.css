@@ -136,7 +136,7 @@ h5 {
 }
 
 /* ==========================================================================
-   Atmospheric Glow (Original Irregular Polygon with GPU Layer Caching)
+   Atmospheric Glow (Pre-Softened Multi-Lobe Gradient with GPU Layer Caching)
    ========================================================================== */
 .atmospheric-glow {
     position: fixed;
@@ -147,42 +147,47 @@ h5 {
     z-index: -2;
     overflow: hidden;
     background-color: transparent;
-    filter: blur(80px);
-    -webkit-filter: blur(80px);
     pointer-events: none;
 }
 
 .atmospheric-glow::before {
     content: '';
     position: absolute;
-    width: 1200px;
-    height: 900px;
-    top: 0%;
-    left: 15%;
+    width: 1300px;
+    height: 1000px;
+    top: -10%;
+    left: 10%;
 
-    /* Original luminous white -> rose pink -> soft pink fade */
-    background: radial-gradient(circle at 40% 40%,
-            rgba(255, 255, 255, 0.9) 0%,
-            rgba(234, 123, 148, 0.5) 15%,
-            rgba(234, 123, 148, 0.1) 45%,
-            transparent 80%);
+    /* High-contrast luminous white-to-rose core with baked soft falloff */
+    background:
+        radial-gradient(ellipse 34% 30% at 38% 36%,
+            rgba(255, 255, 255, 0.78) 0%,
+            rgba(234, 123, 148, 0.56) 24%,
+            rgba(214, 72, 108, 0.22) 50%,
+            transparent 76%),
+        radial-gradient(ellipse 38% 34% at 62% 52%,
+            rgba(234, 123, 148, 0.38) 0%,
+            rgba(195, 58, 94, 0.14) 48%,
+            transparent 76%),
+        radial-gradient(ellipse 30% 28% at 28% 64%,
+            rgba(234, 123, 148, 0.26) 0%,
+            transparent 72%);
 
-    clip-path: polygon(20% 20%, 55% 5%, 60% 74%, 20% 80%, 85% 45%, 70% 90%, 20% 85%, 0% 55%);
     will-change: transform;
     animation: shiftingPolygon 15s infinite alternate ease-in-out;
 }
 
 @keyframes shiftingPolygon {
     0% {
-        transform: translate(0, 0) scale(1) rotate(0deg);
+        transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
     }
 
     50% {
-        transform: translate(8%, 10%) scale(1.1) rotate(15deg);
+        transform: translate3d(8%, 10%, 0) scale(1.1) rotate(15deg);
     }
 
     100% {
-        transform: translate(-10%, -8%) scale(0.95) rotate(-10deg);
+        transform: translate3d(-10%, -8%, 0) scale(0.95) rotate(-10deg);
     }
 }
 
@@ -1098,8 +1103,11 @@ h5 {
 /* Pinned 3D Router Label */
 .router-pin-marker {
     position: absolute;
+    top: 0;
+    left: 0;
     z-index: 12;
     transform: translate(-50%, -100%);
+    will-change: transform;
     pointer-events: none;
     display: flex;
     flex-direction: column;

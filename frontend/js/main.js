@@ -196,6 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Overview Dashboard Variables
     let deviceStatusDonutInstance = null;
     let overviewPerformanceInstance = null;
+    let lastDonutStateKey = '';
     const donutValReachable = document.getElementById('donut-val-reachable');
     const donutValUnreachable = document.getElementById('donut-val-unreachable');
     const recentActivityList = document.getElementById('recent-activity-list');
@@ -517,63 +518,68 @@ document.addEventListener('DOMContentLoaded', () => {
             if (donutValUnreachable) donutValUnreachable.textContent = unreachableCount;
 
             if (deviceStatusDonutInstance) {
-                if (reachableCount === 0 && unreachableCount === 0) {
-                    deviceStatusDonutInstance.data.datasets[0].data = [0, 100];
-                    deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#191B21'];
-                    if (labelReachable) labelReachable.style.opacity = '0';
-                    if (labelUnreachable) labelUnreachable.style.opacity = '0';
-                } else {
-                    deviceStatusDonutInstance.data.datasets[0].data = [reachableCount, unreachableCount];
-                    deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#91636d'];
+                const donutStateKey = `${reachableCount}:${unreachableCount}`;
+                if (donutStateKey !== lastDonutStateKey) {
+                    lastDonutStateKey = donutStateKey;
 
-                    // --- Center Label Positioning ---
-                    // Force Chart.js to recalculate its layout
-                    deviceStatusDonutInstance.update();
-
-                    const chart = deviceStatusDonutInstance;
-                    const meta = chart.getDatasetMeta(0);
-
-                    // Get the exact center coordinate of the donut hole
-                    const centerX = meta.data[0].x;
-                    const centerY = meta.data[0].y;
-
-                    // The distance from the center hole to the middle of the colored arc
-                    const arcRadius = (meta.data[0].outerRadius + meta.data[0].innerRadius) / 2;
-
-                    // If it's a 100% reachable network (like your 17 devices screenshot)
-                    if (reachableCount > 0 && unreachableCount === 0 && labelReachable) {
-                        // Pin it exactly top-center
-                        labelReachable.style.left = `${centerX}px`;
-                        labelReachable.style.top = `${centerY - arcRadius}px`;
-                        labelReachable.style.opacity = '1';
+                    if (reachableCount === 0 && unreachableCount === 0) {
+                        deviceStatusDonutInstance.data.datasets[0].data = [0, 100];
+                        deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#191B21'];
+                        if (labelReachable) labelReachable.style.opacity = '0';
                         if (labelUnreachable) labelUnreachable.style.opacity = '0';
-                    }
-                    // If it's a split network (like your 8 / 2 screenshot)
-                    else {
-                        // Position Reachable Label (Left curve)
-                        if (reachableCount > 0 && labelReachable) {
-                            const start = meta.data[0].startAngle;
-                            const end = meta.data[0].endAngle;
-                            const mid = start + (end - start) / 2;
+                        deviceStatusDonutInstance.update();
+                    } else {
+                        deviceStatusDonutInstance.data.datasets[0].data = [reachableCount, unreachableCount];
+                        deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#91636d'];
 
-                            labelReachable.style.left = `${centerX + Math.cos(mid) * arcRadius}px`;
-                            labelReachable.style.top = `${centerY + Math.sin(mid) * arcRadius}px`;
+                        // --- Center Label Positioning ---
+                        // Force Chart.js to recalculate its layout
+                        deviceStatusDonutInstance.update();
+
+                        const chart = deviceStatusDonutInstance;
+                        const meta = chart.getDatasetMeta(0);
+
+                        // Get the exact center coordinate of the donut hole
+                        const centerX = meta.data[0].x;
+                        const centerY = meta.data[0].y;
+
+                        // The distance from the center hole to the middle of the colored arc
+                        const arcRadius = (meta.data[0].outerRadius + meta.data[0].innerRadius) / 2;
+
+                        // If it's a 100% reachable network (like your 17 devices screenshot)
+                        if (reachableCount > 0 && unreachableCount === 0 && labelReachable) {
+                            // Pin it exactly top-center
+                            labelReachable.style.left = `${centerX}px`;
+                            labelReachable.style.top = `${centerY - arcRadius}px`;
                             labelReachable.style.opacity = '1';
+                            if (labelUnreachable) labelUnreachable.style.opacity = '0';
                         }
+                        // If it's a split network (like your 8 / 2 screenshot)
+                        else {
+                            // Position Reachable Label (Left curve)
+                            if (reachableCount > 0 && labelReachable) {
+                                const start = meta.data[0].startAngle;
+                                const end = meta.data[0].endAngle;
+                                const mid = start + (end - start) / 2;
 
-                        // Position Unreachable Label (Right curve)
-                        if (unreachableCount > 0 && labelUnreachable && meta.data[1]) {
-                            const start = meta.data[1].startAngle;
-                            const end = meta.data[1].endAngle;
-                            const mid = start + (end - start) / 2;
+                                labelReachable.style.left = `${centerX + Math.cos(mid) * arcRadius}px`;
+                                labelReachable.style.top = `${centerY + Math.sin(mid) * arcRadius}px`;
+                                labelReachable.style.opacity = '1';
+                            }
 
-                            labelUnreachable.style.left = `${centerX + Math.cos(mid) * arcRadius}px`;
-                            labelUnreachable.style.top = `${centerY + Math.sin(mid) * arcRadius}px`;
-                            labelUnreachable.style.opacity = '1';
+                            // Position Unreachable Label (Right curve)
+                            if (unreachableCount > 0 && labelUnreachable && meta.data[1]) {
+                                const start = meta.data[1].startAngle;
+                                const end = meta.data[1].endAngle;
+                                const mid = start + (end - start) / 2;
+
+                                labelUnreachable.style.left = `${centerX + Math.cos(mid) * arcRadius}px`;
+                                labelUnreachable.style.top = `${centerY + Math.sin(mid) * arcRadius}px`;
+                                labelUnreachable.style.opacity = '1';
+                            }
                         }
                     }
                 }
-                // We don't need a second update() here because we updated before calculating
             }
         }
     }
@@ -585,6 +591,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let scanElapsedSeconds = 0;
     let restRemainingSeconds = 0;
     let isCurrentlyScanning = false;
+    let lastDeviceSyncSignature = '';
 
     function setScanButtonState(state, seconds = 0) {
         if (!scanBtn) return;
@@ -660,28 +667,35 @@ document.addEventListener('DOMContentLoaded', () => {
             let newDevicesFound = 0;
             let lastNewDeviceName = "";
 
-            data.devices.forEach(device => {
-                if (!deviceTracker.has(device.mac_address)) {
-                    device.firstSeen = new Date();
-                    deviceTracker.set(device.mac_address, device);
-                    newDevicesFound++;
-                    lastNewDeviceName = device.hostname || device.ip_address;
-                } else {
-                    const existing = deviceTracker.get(device.mac_address);
-                    existing.ip_address = device.ip_address;
-                    existing.hostname = device.hostname;
-                    existing.raw_hostname = device.raw_hostname || existing.raw_hostname;
-                    existing.custom_name = device.custom_name;
-                    existing.device_type = device.device_type || existing.device_type;
-                    existing.vendor = device.vendor || existing.vendor;
-                    existing.is_randomized = device.is_randomized;
-                    existing.is_trusted = device.is_trusted;
-                    if (existing.status !== 'unreachable') existing.status = device.status;
-                }
-            });
+            const incomingSignature = `${data.last_scanned || ''}|${data.devices.length}|` +
+                data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.hostname}:${d.device_type}:${d.is_trusted}`).join(',');
 
-            if (metricDiscovered) metricDiscovered.textContent = deviceTracker.size;
-            renderDevices(); // Forces UI tables and charts to update instantly
+            if (incomingSignature !== lastDeviceSyncSignature) {
+                lastDeviceSyncSignature = incomingSignature;
+
+                data.devices.forEach(device => {
+                    if (!deviceTracker.has(device.mac_address)) {
+                        device.firstSeen = new Date();
+                        deviceTracker.set(device.mac_address, device);
+                        newDevicesFound++;
+                        lastNewDeviceName = device.hostname || device.ip_address;
+                    } else {
+                        const existing = deviceTracker.get(device.mac_address);
+                        existing.ip_address = device.ip_address;
+                        existing.hostname = device.hostname;
+                        existing.raw_hostname = device.raw_hostname || existing.raw_hostname;
+                        existing.custom_name = device.custom_name;
+                        existing.device_type = device.device_type || existing.device_type;
+                        existing.vendor = device.vendor || existing.vendor;
+                        existing.is_randomized = device.is_randomized;
+                        existing.is_trusted = device.is_trusted;
+                        if (existing.status !== 'unreachable') existing.status = device.status;
+                    }
+                });
+
+                if (metricDiscovered) metricDiscovered.textContent = deviceTracker.size;
+                renderDevices(); // Only re-render when scan timestamp or device state changed
+            }
 
             // 2. Timer & State Management
             if (data.is_scanning) {
@@ -791,10 +805,19 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Pause / Resume polling dynamically based on Page Visibility API
+    // Pause / Resume polling and WebGL dynamically based on Page Visibility API
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && !isCurrentlyScanning) {
-            fetchAndSyncNetworkState(false);
+        if (document.hidden) {
+            if (window.networkTopology3D) {
+                window.networkTopology3D.pause();
+            }
+        } else {
+            if (window.networkTopology3D && document.getElementById('map')?.classList.contains('active')) {
+                window.networkTopology3D.resume();
+            }
+            if (!isCurrentlyScanning) {
+                fetchAndSyncNetworkState(false);
+            }
         }
     });
 
@@ -1909,6 +1932,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let hideTimer = null;
         let lastY = -1;
+        let scrollRafId = null;
 
         function getScrollContainer() {
             const candidates = [
@@ -1984,7 +2008,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }, 850);
         }
 
-        window.addEventListener('scroll', onActiveScroll, { capture: true, passive: true });
+        function handleScrollEvent() {
+            if (scrollRafId) return;
+            scrollRafId = requestAnimationFrame(() => {
+                scrollRafId = null;
+                onActiveScroll();
+            });
+        }
+
+        window.addEventListener('scroll', handleScrollEvent, { capture: true, passive: true });
         navItems.forEach(item => item.addEventListener('click', hideScrollBell));
     }
 
