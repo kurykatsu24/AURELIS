@@ -416,30 +416,41 @@
 
                 <!-- Hop-by-Hop Traceroute Panel -->
                 <div class="panel" style="margin-top: 24px;">
-                    <div class="panel-header" style="margin-bottom: 14px;">
+                    <div class="traceroute-header-bar">
                         <div>
-                            <h3 class="panel-title">Hop-by-Hop Route Tracer</h3>
-                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 4px 0 0 0;">
+                            <h3 class="panel-title" style="margin-bottom: 6px;">Hop-by-Hop Route Tracer</h3>
+                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 0;">
                                 Trace every Layer 3 router hop and transit latency between this host and any LAN or WAN
                                 destination.
                             </p>
                         </div>
-                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                            <button type="button" class="btn-glass traceroute-preset" data-target="gateway"
-                                style="padding: 5px 10px; font-size: 11px;">Gateway</button>
-                            <button type="button" class="btn-glass traceroute-preset" data-target="1.1.1.1"
-                                style="padding: 5px 10px; font-size: 11px;">1.1.1.1 (Cloudflare)</button>
-                            <button type="button" class="btn-glass traceroute-preset" data-target="8.8.8.8"
-                                style="padding: 5px 10px; font-size: 11px;">8.8.8.8 (Google DNS)</button>
+                        <div class="traceroute-presets-bar">
+                            <span class="preset-group-label font-mono">QUICK TEST:</span>
+                            <button type="button" class="btn-glass btn-glass-teal traceroute-preset"
+                                data-target="gateway">Gateway</button>
+                            <button type="button" class="btn-glass btn-glass-teal traceroute-preset"
+                                data-target="1.1.1.1">1.1.1.1 (Cloudflare)</button>
+                            <button type="button" class="btn-glass btn-glass-teal traceroute-preset"
+                                data-target="8.8.8.8">8.8.8.8 (Google DNS)</button>
                         </div>
                     </div>
 
                     <form id="traceroute-form"
-                        style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px;">
-                        <input type="text" id="traceroute-target-input" class="form-input font-mono"
-                            placeholder="Enter IP or domain (e.g., 8.8.8.8 or 192.168.86.1)"
-                            style="flex: 1; min-width: 240px;" required>
-                        <select id="traceroute-hops-select" class="form-input font-mono" style="width: 150px;">
+                        style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 16px;">
+                        <div class="ip-selector-wrap" style="flex: 1; min-width: 240px;">
+                            <input type="text" id="traceroute-target-input" autocomplete="off"
+                                placeholder="Select or enter IP / domain (e.g., 8.8.8.8 or 192.168.86.1)"
+                                class="panel-select"
+                                style="width: 100%; padding: 10px 38px 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);"
+                                required>
+                            <button type="button" class="ip-selector-toggle" data-for="traceroute-target-input"
+                                aria-label="Show discovered devices">
+                                <i data-lucide="chevron-down" style="width: 15px; height: 15px;"></i>
+                            </button>
+                            <div class="ip-dropdown-menu" id="traceroute-ip-dropdown"></div>
+                        </div>
+                        <select id="traceroute-hops-select" class="panel-select"
+                            style="width: auto; min-width: 170px; padding: 10px 14px;">
                             <option value="10">Max 10 Hops</option>
                             <option value="15" selected>Max 15 Hops</option>
                             <option value="25">Max 25 Hops</option>
@@ -449,17 +460,19 @@
                         </button>
                     </form>
 
-                    <div id="traceroute-summary-bar"
-                        style="display: none; gap: 18px; flex-wrap: wrap; font-size: 12px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
-                        <span>TARGET: <strong id="tr-meta-target" class="font-mono">--</strong></span>
-                        <span>RESOLVED: <strong id="tr-meta-ip" class="font-mono">--</strong></span>
-                        <span>TOTAL HOPS: <strong id="tr-meta-hops" class="font-mono">0</strong></span>
-                        <span>STATUS: <strong id="tr-meta-status" class="font-mono">--</strong></span>
+                    <div id="traceroute-summary-bar" class="traceroute-summary-bar" style="display: none;">
+                        <div style="display: flex; gap: 18px; flex-wrap: wrap; align-items: center;">
+                            <span>TARGET: <strong id="tr-meta-target" class="font-mono">--</strong></span>
+                            <span>RESOLVED: <strong id="tr-meta-ip" class="font-mono">--</strong></span>
+                            <span>TOTAL HOPS: <strong id="tr-meta-hops" class="font-mono">0</strong></span>
+                            <span>STATUS: <strong id="tr-meta-status" class="font-mono">--</strong></span>
+                        </div>
+                        <button type="button" id="close-traceroute-btn" class="traceroute-close-btn"
+                            title="Clear route trace" aria-label="Clear route trace">&times;</button>
                     </div>
 
                     <div id="traceroute-timeline" class="traceroute-timeline">
-                        <div
-                            style="text-align: center; padding: 24px; font-size: 12.5px; color: var(--color-text-secondary);">
+                        <div class="traceroute-empty-state">
                             Enter a destination IP or domain above to map its hop-by-hop transit path.
                         </div>
                     </div>
@@ -523,13 +536,13 @@
                     <!-- 3D Topology Click-to-Inspect Quick Actions Card -->
                     <div id="map-node-inspector" class="map-inspector-card" style="display: none;">
                         <div class="map-inspector-header">
-                            <div>
+                            <div class="map-inspector-title-group">
                                 <span id="inspector-badge" class="badge badge-online"
-                                    style="font-size: 10px; margin-bottom: 4px;">DEVICE</span>
+                                    style="font-size: 10px;">DEVICE</span>
                                 <h4 id="inspector-title" style="margin: 0; font-size: 15px;">Unknown Host</h4>
                             </div>
-                            <button type="button" id="close-inspector-btn" class="btn-glass"
-                                style="padding: 4px 8px; font-size: 11px;">&times;</button>
+                            <button type="button" id="close-inspector-btn" class="map-inspector-close"
+                                aria-label="Close device inspector">&times;</button>
                         </div>
 
                         <div class="map-inspector-meta font-mono">

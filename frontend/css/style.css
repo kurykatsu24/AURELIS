@@ -943,6 +943,36 @@ h5 {
     box-shadow: 0px 2px 20px rgba(234, 123, 148, 0.52);
 }
 
+/* Teal Quick-Test Preset Pill Button */
+.btn-glass-teal {
+    padding: 6px 11px;
+    font-size: 11px;
+    color: #5EEAD4;
+    background: rgba(20, 184, 166, 0.1);
+    border-color: rgba(45, 212, 191, 0.42);
+    box-shadow: 0 1px 10px rgba(45, 212, 191, 0.14), inset 0 1px 0 rgba(94, 234, 212, 0.18);
+}
+
+.btn-glass-teal:hover:not(:disabled) {
+    color: #CCFBF1;
+    background: rgba(20, 184, 166, 0.22);
+    border-color: #2DD4BF;
+    box-shadow: 0 2px 16px rgba(45, 212, 191, 0.34);
+}
+
+[data-theme="light"] .btn-glass-teal {
+    color: #0F766E;
+    background: rgba(13, 148, 136, 0.1);
+    border-color: rgba(13, 148, 136, 0.45);
+    box-shadow: none;
+}
+
+[data-theme="light"] .btn-glass-teal:hover:not(:disabled) {
+    color: #115E59;
+    background: rgba(13, 148, 136, 0.18);
+    border-color: #0D9488;
+}
+
 /* Clear History: Warm Sunset Amber Glass (distinct from Factory Reset) */
 .btn-glass-warning {
     color: #FFB347;
@@ -1470,6 +1500,73 @@ body,
 /* ==========================================
    Phase C: Traceroute Timeline & 3D Inspector
    ========================================== */
+.traceroute-header-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+    margin-bottom: 16px;
+}
+
+.traceroute-presets-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.preset-group-label {
+    font-size: 10.5px;
+    letter-spacing: 0.6px;
+    color: #2DD4BF;
+    opacity: 0.85;
+    margin-right: 2px;
+}
+
+[data-theme="light"] .preset-group-label {
+    color: #0F766E;
+}
+
+.traceroute-summary-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    margin-bottom: 14px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.traceroute-close-btn {
+    background: transparent;
+    border: none;
+    color: var(--color-text-secondary);
+    font-size: 20px;
+    line-height: 1;
+    padding: 2px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+}
+
+.traceroute-close-btn:hover {
+    color: var(--color-pink);
+    background: rgba(255, 255, 255, 0.07);
+}
+
+.traceroute-empty-state {
+    text-align: center;
+    padding: 24px;
+    font-size: 12.5px;
+    font-style: italic;
+    color: var(--color-text-secondary);
+    opacity: 0.8;
+}
+
 .traceroute-timeline {
     display: flex;
     flex-direction: column;
@@ -1527,9 +1624,34 @@ body,
     justify-content: space-between;
     align-items: flex-start;
     gap: 10px;
-    padding-bottom: 10px;
+    padding-bottom: 12px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    margin-bottom: 10px;
+    margin-bottom: 12px;
+}
+
+.map-inspector-title-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.map-inspector-close {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: var(--color-text-secondary);
+    font-size: 22px;
+    line-height: 1;
+    padding: 0 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+}
+
+.map-inspector-close:hover {
+    color: var(--color-pink);
+    background: rgba(255, 255, 255, 0.07);
 }
 
 .map-inspector-meta {

@@ -69,6 +69,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 targetSection.classList.add('active');
 
+                // Close transient overlays when switching tabs
+                if (targetId !== 'map' && typeof window.closeTopologyInspector === 'function') {
+                    window.closeTopologyInspector();
+                }
+                if (targetId !== 'diagnostics' && typeof resetTracerouteResults === 'function') {
+                    resetTracerouteResults();
+                }
+
                 // Phase 9: Manage WebGL Lifecycle to save battery
                 if (window.networkTopology3D) {
                     if (targetId === 'map') {
@@ -79,6 +87,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             drawNetworkMap();
                         }, 50);
                     } else {
+                        window.networkTopology3D.hideTooltip();
                         window.networkTopology3D.pause();
                     }
                 }
@@ -855,7 +864,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function initCustomIpDropdowns() {
         const pairs = [
             { inputId: 'ping-target-input', menuId: 'ping-ip-dropdown' },
-            { inputId: 'port-target-input', menuId: 'port-ip-dropdown' }
+            { inputId: 'port-target-input', menuId: 'port-ip-dropdown' },
+            { inputId: 'traceroute-target-input', menuId: 'traceroute-ip-dropdown' }
         ];
 
         function closeAllMenus(exceptMenu = null) {
@@ -2095,6 +2105,23 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     // Phase C: Hop-by-Hop Traceroute Diagnostics
     // ==========================================
+    const TRACEROUTE_EMPTY_HTML = `
+        <div class="traceroute-empty-state">
+            Enter a destination IP or domain above to map its hop-by-hop transit path.
+        </div>
+    `;
+
+    function resetTracerouteResults() {
+        const summaryBar = document.getElementById('traceroute-summary-bar');
+        const timeline = document.getElementById('traceroute-timeline');
+        const input = document.getElementById('traceroute-target-input');
+        if (summaryBar) summaryBar.style.display = 'none';
+        if (timeline) timeline.innerHTML = TRACEROUTE_EMPTY_HTML;
+        if (input) input.value = '';
+    }
+
+    document.getElementById('close-traceroute-btn')?.addEventListener('click', resetTracerouteResults);
+
     document.querySelectorAll('.traceroute-preset').forEach((presetBtn) => {
         presetBtn.addEventListener('click', () => {
             const input = document.getElementById('traceroute-target-input');

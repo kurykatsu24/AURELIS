@@ -474,7 +474,7 @@ class Topology3D {
                 return;
             }
 
-            this.container.style.cursor = 'crosshair';
+            this.container.style.cursor = 'pointer';
 
             if (node && node !== this.hoveredNode) {
                 if (this.hoveredNode) this.resetNodeScale(this.hoveredNode);
