@@ -1960,3 +1960,78 @@ body,
         max-height: 380px;
     }
 }
+
+/* ==========================================================================
+   Wireshark PCAP Analyzer Alignment & Overflow Controls
+   ========================================================================== */
+.pcap-kpi-grid .metric-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-width: 0;
+}
+
+.pcap-metric-value {
+    font-size: clamp(20px, 2.05vw, 28px);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pcap-ellipsis {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+
+.pcap-analytics-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: stretch;
+}
+
+.pcap-talkers-table {
+    width: 100%;
+    table-layout: fixed;
+}
+
+.pcap-talkers-table th,
+.pcap-talkers-table td {
+    padding: 12px 10px;
+    white-space: nowrap;
+}
+
+.pcap-talker-flow {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pcap-filter-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.pcap-proto-pills {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    background: rgba(18, 19, 25, 0.78);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+}
+
+[data-theme="light"] .pcap-proto-pills {
+    background: rgba(255, 255, 255, 0.85);
+}
+
+@media (max-width: 1180px) {
+    .pcap-analytics-grid {
+        grid-template-columns: 1fr;
+    }
+}

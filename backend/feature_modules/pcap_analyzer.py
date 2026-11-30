@@ -1,7 +1,7 @@
 """
 pcap_analyzer.py
-Pure-Python Wireshark (.pcap & .pcapng) Packet Capture Parser and Protocol Analyzer.
-Decodes Ethernet II, ARP, IPv4, TCP, UDP, and ICMP headers without external drivers.
+Pure-Python Wireshark (.pcap, .pcapng, .cap) Packet Capture Parser and Protocol Analyzer.
+Decodes Ethernet II, Npcap/BSD Loopback, VLAN, Linux SLL, ARP, IPv4, IPv6, TCP, UDP, QUIC, TLS SNI, and ICMP.
 """
 
 import socket
@@ -31,6 +31,19 @@ APP_PORT_MAP = {
     8443: "HTTPS-ALT",
 }
 
+LINKTYPE_NAMES = {
+    0: "Loopback (Npcap/BSD)",
+    1: "Ethernet II",
+    101: "Raw IP",
+    105: "IEEE 802.11 Wi-Fi",
+    108: "OpenBSD Loopback",
+    113: "Linux Cooked (SLL)",
+    127: "802.11 Radiotap",
+    228: "Raw IPv4",
+    229: "Raw IPv6",
+    276: "Linux Cooked v2 (SLL2)",
+}
+
 
 def _format_tcp_flags(flags: int) -> str:
     names = []
@@ -49,8 +62,52 @@ def _format_tcp_flags(flags: int) -> str:
     return ",".join(names) if names else "NONE"
 
 
+def _extract_tls_sni(payload: bytes) -> str | None:
+    """Extracts Server Name Indication (SNI) from a TLS ClientHello record if present."""
+    try:
+        if len(payload) < 44 or payload[0] != 0x16 or payload[1] != 0x03 or payload[5] != 0x01:
+            return None
+        pos = 43
+        if pos >= len(payload):
+            return None
+        session_id_len = payload[pos]
+        pos += 1 + session_id_len
+        if pos + 2 > len(payload):
+            return None
+        cipher_suites_len = struct.unpack("!H", payload[pos : pos + 2])[0]
+        pos += 2 + cipher_suites_len
+        if pos >= len(payload):
+            return None
+        comp_methods_len = payload[pos]
+        pos += 1 + comp_methods_len
+        if pos + 2 > len(payload):
+            return None
+        ext_total_len = struct.unpack("!H", payload[pos : pos + 2])[0]
+        pos += 2
+        end = min(len(payload), pos + ext_total_len)
+
+        while pos + 4 <= end:
+            ext_type, ext_len = struct.unpack("!HH", payload[pos : pos + 4])
+            pos += 4
+            if ext_type == 0x0000 and pos + ext_len <= end and ext_len >= 5:
+                sni_list_len = struct.unpack("!H", payload[pos : pos + 2])[0]
+                sni_pos = pos + 2
+                sni_end = min(end, sni_pos + sni_list_len)
+                while sni_pos + 3 <= sni_end:
+                    name_type = payload[sni_pos]
+                    name_len = struct.unpack("!H", payload[sni_pos + 1 : sni_pos + 3])[0]
+                    sni_pos += 3
+                    if name_type == 0 and sni_pos + name_len <= sni_end:
+                        return payload[sni_pos : sni_pos + name_len].decode("ascii", errors="ignore")
+                    sni_pos += name_len
+            pos += ext_len
+    except Exception:
+        return None
+    return None
+
+
 def _iter_pcap_packets(raw: bytes):
-    """Yields (timestamp_sec, orig_len, frame_bytes) from classic .pcap files."""
+    """Yields (timestamp_sec, orig_len, linktype, frame_bytes) from classic .pcap/.cap files."""
     if len(raw) < 24:
         return
     magic = raw[:4]
@@ -72,10 +129,15 @@ def _iter_pcap_packets(raw: bytes):
             f"{endian}IIII", raw[offset : offset + 16]
         )
         offset += 16
-        if offset + incl_len > total_len:
-            break
-        frame = raw[offset : offset + incl_len]
-        offset += incl_len
+        if incl_len > total_len - offset:
+            # Handle truncated trailing packet gracefully if bytes remain
+            frame = raw[offset:]
+            offset = total_len
+            if not frame:
+                break
+        else:
+            frame = raw[offset : offset + incl_len]
+            offset += incl_len
         ts = ts_sec + (ts_sub / 1e9 if nano else ts_sub / 1e6)
         yield ts, orig_len, network, frame
 
@@ -86,6 +148,7 @@ def _iter_pcapng_packets(raw: bytes):
     total_len = len(raw)
     endian = "<"
     interfaces: list[tuple[int, float]] = []
+    fallback_ts = 0.0
 
     while offset + 12 <= total_len:
         block_type, block_len = struct.unpack(f"{endian}II", raw[offset : offset + 8])
@@ -106,56 +169,68 @@ def _iter_pcapng_packets(raw: bytes):
             iface_id, ts_high, ts_low, cap_len, orig_len = struct.unpack(
                 f"{endian}IIIII", body[:20]
             )
-            frame = body[20 : 20 + cap_len]
+            max_cap = max(0, len(body) - 20)
+            frame = body[20 : 20 + min(cap_len, max_cap)]
             linktype, res = interfaces[iface_id] if iface_id < len(interfaces) else (1, 1e-6)
             ts = ((ts_high << 32) | ts_low) * res
             yield ts, orig_len, linktype, frame
+        elif block_type == 0x00000002 and len(body) >= 20:  # Obsolete Packet Block
+            iface_id, _, ts_high, ts_low, cap_len, orig_len = struct.unpack(
+                f"{endian}HHIIII", body[:20]
+            )
+            max_cap = max(0, len(body) - 20)
+            frame = body[20 : 20 + min(cap_len, max_cap)]
+            linktype, res = interfaces[iface_id] if iface_id < len(interfaces) else (1, 1e-6)
+            ts = ((ts_high << 32) | ts_low) * res
+            yield ts, orig_len, linktype, frame
+        elif block_type == 0x00000003 and len(body) >= 4:  # Simple Packet Block
+            orig_len = struct.unpack(f"{endian}I", body[:4])[0]
+            frame = body[4:]
+            linktype = interfaces[0][0] if interfaces else 1
+            fallback_ts += 0.001
+            yield fallback_ts, orig_len, linktype, frame
 
         offset += block_len
 
 
-def _decode_frame(linktype: int, frame: bytes) -> dict:
-    """Decodes Ethernet/IPv4/ARP/TCP/UDP/ICMP headers from raw frame bytes."""
-    ip_offset = None
-    if linktype == 1:  # Ethernet II
-        if len(frame) < 14:
-            return {"protocol": "OTHER", "src": "Unknown", "dst": "Unknown", "info": "Truncated frame"}
-        eth_type = struct.unpack("!H", frame[12:14])[0]
-        if eth_type == 0x0806 and len(frame) >= 42:  # ARP
-            op = struct.unpack("!H", frame[20:22])[0]
-            src_ip = socket.inet_ntoa(frame[28:32])
-            dst_ip = socket.inet_ntoa(frame[38:42])
-            op_text = f"Who has {dst_ip}? Tell {src_ip}" if op == 1 else f"{src_ip} is at sender MAC"
-            return {"protocol": "ARP", "src": src_ip, "dst": dst_ip, "info": op_text}
-        if eth_type == 0x86DD:
-            return {"protocol": "IPv6", "src": "IPv6 Host", "dst": "IPv6 Host", "info": "IPv6 Packet"}
-        if eth_type == 0x0800:
-            ip_offset = 14
-    elif linktype == 101:  # Raw IP
-        ip_offset = 0
+def _decode_transport(proto_num: int, src_ip: str, dst_ip: str, l4_bytes: bytes, ip_total_len: int | None = None) -> dict:
+    """Decodes ICMP, TCP, or UDP headers once L3 IP addresses and payload are extracted."""
+    if proto_num in (1, 58):  # ICMP / ICMPv6
+        icmp_type = l4_bytes[0] if len(l4_bytes) > 0 else 0
+        if proto_num == 1:
+            label = "Echo Request (Ping)" if icmp_type == 8 else "Echo Reply" if icmp_type == 0 else f"ICMP Type {icmp_type}"
+            return {"protocol": "ICMP", "src": src_ip, "dst": dst_ip, "info": label}
+        return {"protocol": "ICMPv6", "src": src_ip, "dst": dst_ip, "info": f"ICMPv6 Type {icmp_type}"}
 
-    if ip_offset is None or len(frame) < ip_offset + 20:
-        return {"protocol": "OTHER", "src": "L2 Frame", "dst": "L2 Frame", "info": "Non-IPv4 Link Frame"}
-
-    ver_ihl = frame[ip_offset]
-    ihl = (ver_ihl & 0x0F) * 4
-    proto_num = frame[ip_offset + 9]
-    src_ip = socket.inet_ntoa(frame[ip_offset + 12 : ip_offset + 16])
-    dst_ip = socket.inet_ntoa(frame[ip_offset + 16 : ip_offset + 20])
-    l4_offset = ip_offset + ihl
-
-    if proto_num == 1:  # ICMP
-        icmp_type = frame[l4_offset] if len(frame) > l4_offset else 0
-        label = "Echo Request (Ping)" if icmp_type == 8 else "Echo Reply" if icmp_type == 0 else f"Type {icmp_type}"
-        return {"protocol": "ICMP", "src": src_ip, "dst": dst_ip, "info": label}
-
-    if proto_num == 6 and len(frame) >= l4_offset + 14:  # TCP
-        sport, dport, _, _, data_off, flags = struct.unpack(
-            "!HHIIBB", frame[l4_offset : l4_offset + 14]
+    if proto_num == 6 and len(l4_bytes) >= 20:  # TCP
+        sport, dport, seq, ack, data_off_byte, flags, win_size = struct.unpack(
+            "!HHIIBBH", l4_bytes[:16]
         )
+        hdr_len = max(20, ((data_off_byte >> 4) & 0x0F) * 4)
+        payload = l4_bytes[hdr_len:] if len(l4_bytes) > hdr_len else b""
+        tcp_seg_len = max(len(payload), (ip_total_len - hdr_len) if (ip_total_len is not None and ip_total_len >= hdr_len) else len(payload))
         flag_str = _format_tcp_flags(flags)
+
         app = APP_PORT_MAP.get(dport) or APP_PORT_MAP.get(sport)
         proto_label = app if app in ("HTTP", "HTTPS/TLS", "SSH", "TELNET", "FTP", "SMB", "RDP", "DNS") else "TCP"
+
+        is_zero_win = (win_size == 0) and not (flags & 0x04) and not (flags & 0x02)
+        notes = []
+        if is_zero_win:
+            notes.append("TCP ZeroWindow")
+        notes.append(f"Win={win_size}")
+        if tcp_seg_len > 0:
+            notes.append(f"Len={tcp_seg_len}")
+
+        sni = _extract_tls_sni(payload) if (dport == 443 or sport == 443) else None
+        if sni:
+            proto_label = "HTTPS/TLS"
+            notes.append(f"SNI: {sni}")
+        elif proto_label == "HTTP" and payload:
+            first_line = payload.split(b"\r\n", 1)[0][:48]
+            if any(first_line.startswith(m) for m in (b"GET ", b"POST ", b"PUT ", b"HEAD ", b"HTTP/")):
+                notes.append(first_line.decode("ascii", errors="ignore"))
+
         return {
             "protocol": proto_label,
             "transport": "TCP",
@@ -165,14 +240,31 @@ def _decode_frame(linktype: int, frame: bytes) -> dict:
             "dst_ip": dst_ip,
             "sport": sport,
             "dport": dport,
+            "seq": seq,
+            "ack": ack,
+            "tcp_len": tcp_seg_len,
             "flags": flags,
-            "info": f"{sport} -> {dport} [{flag_str}]",
+            "win_size": win_size,
+            "is_zero_window": is_zero_win,
+            "info": f"{sport} -> {dport} [{flag_str}] {' '.join(notes)}",
         }
 
-    if proto_num == 17 and len(frame) >= l4_offset + 8:  # UDP
-        sport, dport, _ = struct.unpack("!HHH", frame[l4_offset : l4_offset + 8])
+    if proto_num == 17 and len(l4_bytes) >= 8:  # UDP
+        sport, dport, udp_len = struct.unpack("!HHH", l4_bytes[:8])
+        payload_len = max(0, udp_len - 8)
         app = APP_PORT_MAP.get(dport) or APP_PORT_MAP.get(sport)
-        proto_label = app if app in ("DNS", "DHCP", "NTP", "mDNS") else "UDP"
+        if 443 in (sport, dport):
+            proto_label = "QUIC"
+        elif app in ("DNS", "DHCP", "NTP", "mDNS"):
+            proto_label = app
+        else:
+            proto_label = "UDP"
+
+        extra = ""
+        if proto_label == "DNS" and len(l4_bytes) >= 12:
+            dns_flags = struct.unpack("!H", l4_bytes[10:12])[0]
+            extra = " (Response)" if (dns_flags & 0x8000) else " (Query)"
+
         return {
             "protocol": proto_label,
             "transport": "UDP",
@@ -182,14 +274,96 @@ def _decode_frame(linktype: int, frame: bytes) -> dict:
             "dst_ip": dst_ip,
             "sport": sport,
             "dport": dport,
-            "info": f"{sport} -> {dport} Datagram",
+            "info": f"{sport} -> {dport} Len={payload_len}{extra}",
         }
 
     return {"protocol": "OTHER", "src": src_ip, "dst": dst_ip, "info": f"IP Protocol #{proto_num}"}
 
 
+def _decode_frame(linktype: int, frame: bytes) -> dict:
+    """Decodes Link-Layer + IPv4/IPv6/ARP + TCP/UDP/ICMP headers safely across Wireshark linktypes."""
+    try:
+        l3_offset = None
+        eth_type = None
+
+        if linktype == 1:  # Ethernet II (with optional 802.1Q VLAN tags)
+            if len(frame) < 14:
+                return {"protocol": "OTHER", "src": "Unknown", "dst": "Unknown", "info": "Truncated Ethernet frame"}
+            eth_type = struct.unpack("!H", frame[12:14])[0]
+            l3_offset = 14
+            while eth_type in (0x8100, 0x88A8) and len(frame) >= l3_offset + 4:
+                eth_type = struct.unpack("!H", frame[l3_offset + 2 : l3_offset + 4])[0]
+                l3_offset += 4
+
+        elif linktype in (0, 108):  # Windows Npcap Loopback (LINKTYPE_NULL) / OpenBSD Loopback
+            if len(frame) < 4:
+                return {"protocol": "OTHER", "src": "Loopback", "dst": "Loopback", "info": "Truncated loopback frame"}
+            af_le = struct.unpack("<I", frame[:4])[0]
+            af_be = struct.unpack(">I", frame[:4])[0]
+            af = af_le if af_le in (2, 24, 28, 30) else af_be
+            l3_offset = 4
+            if af == 2:
+                eth_type = 0x0800
+            elif af in (24, 28, 30):
+                eth_type = 0x86DD
+            elif len(frame) >= 24 and (frame[4] >> 4) == 4:
+                eth_type = 0x0800
+            elif len(frame) >= 44 and (frame[4] >> 4) == 6:
+                eth_type = 0x86DD
+
+        elif linktype in (101, 228, 229):  # Raw IP / Raw IPv4 / Raw IPv6
+            if len(frame) >= 20:
+                ip_ver = frame[0] >> 4
+                eth_type = 0x0800 if ip_ver == 4 else (0x86DD if ip_ver == 6 else None)
+                l3_offset = 0
+
+        elif linktype == 113 and len(frame) >= 16:  # Linux Cooked Capture (SLL)
+            eth_type = struct.unpack("!H", frame[14:16])[0]
+            l3_offset = 16
+
+        elif linktype == 276 and len(frame) >= 20:  # Linux Cooked Capture v2 (SLL2)
+            eth_type = struct.unpack("!H", frame[0:2])[0]
+            l3_offset = 20
+
+        elif linktype in (105, 127):  # IEEE 802.11 Wireless / Radiotap
+            return {"protocol": "802.11", "src": "Wi-Fi Radio", "dst": "Wi-Fi Radio", "info": "IEEE 802.11 Wireless Frame"}
+
+        # ARP
+        if eth_type == 0x0806 and l3_offset is not None and len(frame) >= l3_offset + 28:
+            arp = frame[l3_offset:]
+            op = struct.unpack("!H", arp[6:8])[0]
+            src_ip = socket.inet_ntoa(arp[14:18])
+            dst_ip = socket.inet_ntoa(arp[24:28])
+            op_text = f"Who has {dst_ip}? Tell {src_ip}" if op == 1 else f"{src_ip} is at sender MAC"
+            return {"protocol": "ARP", "src": src_ip, "dst": dst_ip, "info": op_text}
+
+        # IPv4
+        if eth_type == 0x0800 and l3_offset is not None and len(frame) >= l3_offset + 20:
+            ver_ihl = frame[l3_offset]
+            ihl = max(20, (ver_ihl & 0x0F) * 4)
+            ip_tot_len = struct.unpack("!H", frame[l3_offset + 2 : l3_offset + 4])[0]
+            proto_num = frame[l3_offset + 9]
+            src_ip = socket.inet_ntoa(frame[l3_offset + 12 : l3_offset + 16])
+            dst_ip = socket.inet_ntoa(frame[l3_offset + 16 : l3_offset + 20])
+            l4_payload_len = max(0, ip_tot_len - ihl) if ip_tot_len >= ihl else None
+            return _decode_transport(proto_num, src_ip, dst_ip, frame[l3_offset + ihl :], l4_payload_len)
+
+        # IPv6
+        if eth_type == 0x86DD and l3_offset is not None and len(frame) >= l3_offset + 40:
+            payload_len = struct.unpack("!H", frame[l3_offset + 4 : l3_offset + 6])[0]
+            next_hdr = frame[l3_offset + 6]
+            src_ip = socket.inet_ntop(socket.AF_INET6, frame[l3_offset + 8 : l3_offset + 24])
+            dst_ip = socket.inet_ntop(socket.AF_INET6, frame[l3_offset + 24 : l3_offset + 40])
+            return _decode_transport(next_hdr, f"[{src_ip}]", f"[{dst_ip}]", frame[l3_offset + 40 :], payload_len)
+
+        lt_label = LINKTYPE_NAMES.get(linktype, f"LinkType {linktype}")
+        return {"protocol": "OTHER", "src": "L2 Frame", "dst": "L2 Frame", "info": f"Non-IP Frame ({lt_label})"}
+    except Exception:
+        return {"protocol": "OTHER", "src": "Frame", "dst": "Frame", "info": "Truncated or Unparsed Frame"}
+
+
 def analyze_pcap_bytes(raw: bytes, filename: str = "capture.pcap") -> dict:
-    """Parses a .pcap or .pcapng byte buffer and returns traffic analytics."""
+    """Parses a .pcap, .pcapng, or .cap byte buffer and returns traffic analytics."""
     if len(raw) < 24:
         raise ValueError("File is too small to be a valid Wireshark capture.")
 
@@ -200,13 +374,19 @@ def analyze_pcap_bytes(raw: bytes, filename: str = "capture.pcap") -> dict:
         iterator = _iter_pcap_packets(raw)
         fmt = "PCAP"
     else:
-        raise ValueError("Unsupported file format. Please upload a valid .pcap or .pcapng Wireshark capture.")
+        raise ValueError("Unsupported file format. Please upload a valid .pcap, .pcapng, or .cap Wireshark capture.")
 
     protocol_counts: Counter = Counter()
     talker_bytes: Counter = Counter()
     talker_packets: Counter = Counter()
     syn_sources: Counter = Counter()
-    cleartext_events = 0
+    seen_tcp_seqs: set[tuple] = set()
+    retransmission_events = 0
+    cleartext_http_events = 0
+    insecure_cleartext_events = 0
+    zero_window_events = 0
+    rst_events = 0
+    detected_linktypes: Counter = Counter()
 
     packets_preview = []
     total_packets = 0
@@ -220,6 +400,7 @@ def analyze_pcap_bytes(raw: bytes, filename: str = "capture.pcap") -> dict:
         last_ts = ts
         total_packets += 1
         total_bytes += orig_len
+        detected_linktypes[linktype] += 1
 
         decoded = _decode_frame(linktype, frame)
         proto = decoded["protocol"]
@@ -227,18 +408,40 @@ def analyze_pcap_bytes(raw: bytes, filename: str = "capture.pcap") -> dict:
 
         src_host = decoded.get("src_ip") or decoded["src"]
         dst_host = decoded.get("dst_ip") or decoded["dst"]
-        pair = f"{src_host}  ->  {dst_host}"
+        pair = f"{src_host} -> {dst_host}"
         talker_bytes[pair] += orig_len
         talker_packets[pair] += 1
 
-        if proto in ("HTTP", "TELNET", "FTP"):
-            cleartext_events += 1
+        if proto in ("TELNET", "FTP"):
+            insecure_cleartext_events += 1
+        elif proto == "HTTP":
+            cleartext_http_events += 1
+
+        if decoded.get("is_zero_window"):
+            zero_window_events += 1
 
         flags = decoded.get("flags", 0)
-        if (flags & 0x02) and not (flags & 0x10):  # Pure SYN without ACK
+        if decoded.get("transport") == "TCP":
+            seq_key = (
+                src_host,
+                decoded.get("sport"),
+                dst_host,
+                decoded.get("dport"),
+                decoded.get("seq"),
+                decoded.get("tcp_len", 0),
+            )
+            if (decoded.get("tcp_len", 0) > 0 or (flags & 0x03)) and seq_key in seen_tcp_seqs:
+                retransmission_events += 1
+                decoded["info"] = f"[TCP Retransmission] {decoded['info']}"
+            else:
+                seen_tcp_seqs.add(seq_key)
+
+        if flags & 0x04:
+            rst_events += 1
+        if (flags & 0x02) and not (flags & 0x10):
             syn_sources[src_host] += 1
 
-        if len(packets_preview) < 30:
+        if len(packets_preview) < 2500:
             rel_time = round(max(0.0, ts - first_ts), 4)
             packets_preview.append({
                 "no": total_packets,
@@ -257,17 +460,46 @@ def analyze_pcap_bytes(raw: bytes, filename: str = "capture.pcap") -> dict:
     pps = round(total_packets / duration, 1)
     avg_size = round(total_bytes / total_packets, 1)
 
+    primary_lt = detected_linktypes.most_common(1)[0][0]
+    link_layer_label = LINKTYPE_NAMES.get(primary_lt, f"LinkType {primary_lt}")
+    sorted_protocols = protocol_counts.most_common()
+    top_protocol = sorted_protocols[0][0] if sorted_protocols else "--"
+
     top_talkers = [
         {"flow": flow, "packets": talker_packets[flow], "bytes": b_count}
         for flow, b_count in talker_bytes.most_common(6)
     ]
 
     observations = []
-    if cleartext_events > 0:
+    if retransmission_events > 0:
         observations.append({
             "severity": "warning",
-            "title": "Unencrypted Application Traffic Detected",
-            "detail": f"Observed {cleartext_events} packet(s) using cleartext protocols (HTTP/Telnet/FTP). Payload data may be readable on the LAN.",
+            "title": "TCP Segment Retransmissions Detected",
+            "detail": f"Detected {retransmission_events} retransmitted TCP segment(s), indicating packet loss, duplicate ACKs, or delayed acknowledgments along the path.",
+        })
+    if zero_window_events > 0:
+        observations.append({
+            "severity": "warning",
+            "title": "TCP Flow-Control Bottleneck (Zero-Window Detected)",
+            "detail": f"Detected {zero_window_events} TCP ZeroWindow packet(s) where receiver buffer space hit 0 bytes, throttling throughput until Window Updates resumed.",
+        })
+    if insecure_cleartext_events > 0:
+        observations.append({
+            "severity": "warning",
+            "title": "Legacy Cleartext Protocol Traffic (Telnet / FTP)",
+            "detail": f"Observed {insecure_cleartext_events} packet(s) using unencrypted Telnet or FTP sessions.",
+        })
+    if cleartext_http_events > 0:
+        observations.append({
+            "severity": "info",
+            "title": "Unencrypted HTTP Traffic Observed",
+            "detail": f"Capture includes {cleartext_http_events} plaintext HTTP (Port 80) packet(s) alongside encrypted sessions.",
+        })
+    if rst_events >= 5:
+        observations.append({
+            "severity": "warning",
+            "title": "Elevated TCP Connection Resets (RST)",
+            "detail": f"Recorded {rst_events} TCP RST packets, indicating closed ports, rejected handshakes, or abrupt session terminations.",
         })
     for attacker_ip, syn_count in syn_sources.most_common(2):
         if syn_count >= 15:
@@ -280,18 +512,20 @@ def analyze_pcap_bytes(raw: bytes, filename: str = "capture.pcap") -> dict:
         observations.append({
             "severity": "good",
             "title": "Normal Capture Traffic Profile",
-            "detail": "No TCP SYN scan bursts or unencrypted Telnet/FTP sessions detected in this capture.",
+            "detail": "No TCP retransmissions, ZeroWindow stalls, or SYN scan bursts detected in this capture.",
         })
 
     return {
         "filename": filename,
         "format": fmt,
+        "link_layer": link_layer_label,
+        "top_protocol": top_protocol,
         "total_packets": total_packets,
         "total_bytes": total_bytes,
         "avg_packet_size": avg_size,
         "duration_sec": round(duration, 2),
         "packets_per_sec": pps,
-        "protocols": dict(protocol_counts.most_common()),
+        "protocols": dict(sorted_protocols),
         "top_talkers": top_talkers,
         "observations": observations,
         "packets": packets_preview,

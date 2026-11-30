@@ -785,14 +785,14 @@
 
                 <!-- Decoded Capture Dashboard -->
                 <div id="pcap-results-container" style="display: none;">
-                    <div class="metrics-grid">
+                    <div class="metrics-grid pcap-kpi-grid">
                         <div class="metric-card">
                             <div class="metric-header">
                                 <h4 class="metric-title">Total Packets</h4>
                                 <div class="metric-icon"><i data-lucide="layers"></i></div>
                             </div>
-                            <div class="metric-value" id="pcap-stat-packets">0</div>
-                            <p class="metric-desc" id="pcap-stat-file">--</p>
+                            <div class="metric-value pcap-metric-value" id="pcap-stat-packets">0</div>
+                            <p class="metric-desc pcap-ellipsis" id="pcap-stat-file">--</p>
                         </div>
 
                         <div class="metric-card">
@@ -800,8 +800,8 @@
                                 <h4 class="metric-title">Capture Volume</h4>
                                 <div class="metric-icon"><i data-lucide="hard-drive"></i></div>
                             </div>
-                            <div class="metric-value" id="pcap-stat-bytes">0 KB</div>
-                            <p class="metric-desc" id="pcap-stat-avg">Avg -- B / packet</p>
+                            <div class="metric-value pcap-metric-value" id="pcap-stat-bytes">0 KB</div>
+                            <p class="metric-desc pcap-ellipsis" id="pcap-stat-avg">Avg -- B / packet</p>
                         </div>
 
                         <div class="metric-card">
@@ -809,8 +809,8 @@
                                 <h4 class="metric-title">Capture Window</h4>
                                 <div class="metric-icon"><i data-lucide="timer"></i></div>
                             </div>
-                            <div class="metric-value" id="pcap-stat-duration">0.0 s</div>
-                            <p class="metric-desc" id="pcap-stat-pps">0 packets/sec</p>
+                            <div class="metric-value pcap-metric-value" id="pcap-stat-duration">0.0 s</div>
+                            <p class="metric-desc pcap-ellipsis" id="pcap-stat-pps">0 packets/sec</p>
                         </div>
 
                         <div class="metric-card">
@@ -818,8 +818,8 @@
                                 <h4 class="metric-title">Top Protocol</h4>
                                 <div class="metric-icon"><i data-lucide="cpu"></i></div>
                             </div>
-                            <div class="metric-value" id="pcap-stat-top-proto" style="font-size: 1.5rem;">--</div>
-                            <p class="metric-desc" id="pcap-stat-format">Wireshark Trace</p>
+                            <div class="metric-value pcap-metric-value" id="pcap-stat-top-proto">--</div>
+                            <p class="metric-desc pcap-ellipsis" id="pcap-stat-format">Wireshark Trace</p>
                         </div>
                     </div>
 
@@ -828,7 +828,7 @@
                         style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px;"></div>
 
                     <!-- Protocol Distribution & Top Talkers -->
-                    <div class="dashboard-grid" style="margin-bottom: 24px;">
+                    <div class="dashboard-grid pcap-analytics-grid" style="margin-bottom: 24px;">
                         <div class="panel">
                             <h3 class="panel-title" style="margin-bottom: 16px;">Protocol Breakdown</h3>
                             <div style="height: 230px; position: relative;">
@@ -836,15 +836,20 @@
                             </div>
                         </div>
 
-                        <div class="panel">
+                        <div class="panel" style="min-width: 0;">
                             <h3 class="panel-title" style="margin-bottom: 16px;">Top Bandwidth Flows (Talkers)</h3>
                             <div class="table-responsive">
-                                <table class="data-table">
+                                <table class="data-table pcap-talkers-table">
+                                    <colgroup>
+                                        <col style="width: 58%;">
+                                        <col style="width: 18%;">
+                                        <col style="width: 24%;">
+                                    </colgroup>
                                     <thead>
                                         <tr>
                                             <th>Source &rarr; Destination</th>
-                                            <th>Packets</th>
-                                            <th>Bytes</th>
+                                            <th style="text-align: right;">Packets</th>
+                                            <th style="text-align: right;">Bytes</th>
                                         </tr>
                                     </thead>
                                     <tbody id="pcap-talkers-body"></tbody>
@@ -855,8 +860,28 @@
 
                     <!-- Decoded Frame Inspector -->
                     <div class="panel table-panel">
-                        <div class="panel-header">
-                            <h3 class="panel-title">Decoded Frame Inspector (First 30 Packets)</h3>
+                        <div class="panel-header" style="flex-wrap: wrap; gap: 12px;">
+                            <div>
+                                <h3 class="panel-title" id="pcap-inspector-heading">Decoded Frame Inspector</h3>
+                                <p id="pcap-link-layer-meta" class="font-mono"
+                                    style="font-size: 11px; color: var(--color-text-secondary); margin-top: 4px;"></p>
+                            </div>
+
+                            <div class="pcap-filter-toolbar">
+                                <div class="pcap-proto-pills" id="pcap-proto-filters">
+                                    <button type="button" class="map-filter-btn active"
+                                        data-pcap-proto="ALL">All</button>
+                                    <button type="button" class="map-filter-btn" data-pcap-proto="TCP">TCP</button>
+                                    <button type="button" class="map-filter-btn" data-pcap-proto="UDP">UDP</button>
+                                    <button type="button" class="map-filter-btn" data-pcap-proto="WEB">TLS/HTTP</button>
+                                    <button type="button" class="map-filter-btn" data-pcap-proto="DNS">DNS</button>
+                                    <button type="button" class="map-filter-btn" data-pcap-proto="ARP">ARP</button>
+                                    <button type="button" class="map-filter-btn" data-pcap-proto="ICMP">ICMP</button>
+                                </div>
+                                <input type="text" id="pcap-packet-search" class="panel-select"
+                                    placeholder="Filter IP, port, or info..."
+                                    style="min-width: 210px; padding: 6px 10px; font-size: 11.5px;">
+                            </div>
                         </div>
                         <div class="table-responsive">
                             <table class="data-table">
@@ -1056,7 +1081,7 @@
 
     <!-- Scripts -->
     <script src="js/topology3d.js"></script>
-    <script src="js/main.js"></script>
+    <script src="js/main.js?v=4"></script>
     <script src="js/cursor-dither-fx.js"></script>
 
 
