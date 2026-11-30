@@ -26,12 +26,45 @@ latest_scan_cache = {
 }
 cache_lock = threading.Lock()
 
+VIRTUAL_MAC_PREFIXES = ("00:50:56", "00:0c:29", "00:05:69", "08:00:27", "00:15:5d")
+
+def _is_network_connected(net_info: dict, devices: list | None = None) -> bool:
+    """Returns False when Wi-Fi/LAN is disconnected or Windows falls back to a virtual-only NIC."""
+    local_ip = (net_info.get("local_ip") or "").strip()
+    gateway_ip = (net_info.get("gateway_ip") or "").strip()
+
+    if not local_ip or local_ip.startswith("127.") or local_ip.startswith("169.254.") or local_ip == "0.0.0.0":
+        return False
+
+    if devices is not None:
+        reachable = [d for d in devices if (d.get("status") or "").lower() == "reachable"]
+        # Only 1 reachable device which is a VMware/VirtualBox/Hyper-V adapter and no real gateway
+        if len(reachable) <= 1:
+            if not reachable:
+                return False
+            only_dev = reachable[0]
+            mac = (only_dev.get("mac_address") or "").lower()
+            if any(mac.startswith(prefix) for prefix in VIRTUAL_MAC_PREFIXES) and (
+                not gateway_ip or gateway_ip == local_ip
+            ):
+                return False
+
+    return True
+
 def run_scan_cycle():
     """Executes a single asynchronous scan and gateway health check."""
     with cache_lock:
         latest_scan_cache["is_scanning"] = True
     try:
-        net_info = get_cached_network_info()
+        net_info = get_local_network_info() or get_cached_network_info()
+        if not _is_network_connected(net_info):
+            with cache_lock:
+                latest_scan_cache["devices"] = []
+                latest_scan_cache["last_scanned"] = time.time()
+                latest_scan_cache["gateway_health"] = {"latency": 0.0, "loss": 100.0}
+                latest_scan_cache["network_connected"] = False
+            return
+
         gateway_ip = net_info.get("gateway_ip") or (
             net_info.get("network_cidr", "192.168.1.0/24").split('/')[0].rsplit('.', 1)[0] + '.1'
         )
@@ -42,6 +75,15 @@ def run_scan_cycle():
             fut_ping = executor.submit(run_ping, gateway_ip, 2)
             devices = fut_devices.result()
             ping_res = fut_ping.result()
+
+        connected = _is_network_connected(net_info, devices)
+        if not connected:
+            with cache_lock:
+                latest_scan_cache["devices"] = []
+                latest_scan_cache["last_scanned"] = time.time()
+                latest_scan_cache["gateway_health"] = {"latency": 0.0, "loss": 100.0}
+                latest_scan_cache["network_connected"] = False
+            return
 
         log_scan(devices)
         log_ping(
@@ -58,6 +100,7 @@ def run_scan_cycle():
                 "latency": ping_res.get("avg_latency_ms", 0.0),
                 "loss": ping_res.get("packet_loss_percent", 0.0)
             }
+            latest_scan_cache["network_connected"] = True
     except Exception as e:
         print(f"Scan error: {e}")
     finally:
@@ -74,9 +117,11 @@ def health_check():
 def network_info():
     """Phase 2: Retrieve active outbound IP and CIDR subnet block."""
     try:
-        info = get_cached_network_info()
+        info = get_local_network_info() or get_cached_network_info()
+        connected = _is_network_connected(info)
         return jsonify({
             "success": True,
+            "connected": connected,
             "local_ip": info.get("local_ip"),
             "network_cidr": info.get("network_cidr"),
             "gateway_ip": info.get("gateway_ip")
@@ -87,29 +132,32 @@ def network_info():
 @app.route('/api/devices', methods=['GET'])
 def get_devices():
     """Phase 4: Return network snapshot and trigger scans synchronously with UI polling."""
-    from flask import request
-    
-    # Listen for the frontend dictating a new scan cycle
     trigger = request.args.get('trigger') == 'true'
     
     with cache_lock:
         is_scanning = latest_scan_cache["is_scanning"]
     
-    # Spawn the scanner thread ONLY if requested and not already running
     if trigger and not is_scanning:
         threading.Thread(target=run_scan_cycle, daemon=True).start()
         is_scanning = True
-        time.sleep(0.1) # Brief pause to allow the lock to engage
+        time.sleep(0.1)
 
-    net_info = get_cached_network_info()
+    net_info = get_local_network_info() or get_cached_network_info()
+    base_connected = _is_network_connected(net_info)
+
     with cache_lock:
+        cached_devices = latest_scan_cache["devices"] if base_connected else []
+        connected = base_connected and latest_scan_cache.get("network_connected", True)
         return jsonify({
             "success": True,
-            "count": len(latest_scan_cache["devices"]),
-            "devices": latest_scan_cache["devices"],
-            "gateway_ip": net_info.get("gateway_ip"),
+            "network_connected": connected,
+            "local_ip": net_info.get("local_ip"),
+            "network_cidr": net_info.get("network_cidr"),
+            "count": len(cached_devices),
+            "devices": cached_devices,
+            "gateway_ip": net_info.get("gateway_ip") if connected else None,
             "last_scanned": latest_scan_cache["last_scanned"],
-            "gateway_health": latest_scan_cache["gateway_health"],
+            "gateway_health": latest_scan_cache["gateway_health"] if connected else {"latency": 0.0, "loss": 100.0},
             "is_scanning": latest_scan_cache["is_scanning"] or is_scanning
         }), 200
 

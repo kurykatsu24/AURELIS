@@ -355,37 +355,10 @@ class Topology3D {
         const liveCountEl = document.getElementById('map-count-live');
         const allCountEl = document.getElementById('map-count-all');
         const thresholdBadge = document.getElementById('map-threshold-badge');
-
-        if (this.rawDevices.length === 0) {
-            if (liveCountEl) liveCountEl.textContent = '0';
-            if (allCountEl) allCountEl.textContent = '0';
-            if (thresholdBadge) thresholdBadge.style.display = 'none';
-            if (this.pinMarker) this.pinMarker.style.display = 'none';
-            return;
-        }
-
         const scanOverlay = document.getElementById('map-scan-overlay');
-        if (scanOverlay) scanOverlay.style.display = 'none';
+        const mapScanTitle = document.getElementById('map-scan-title');
+        const mapScanSub = document.getElementById('map-scan-sub');
 
-        // Separate Gateway from Client Nodes
-        let gatewayData = window.findGatewayDevice
-            ? window.findGatewayDevice(this.rawDevices)
-            : this.rawDevices.find(d => d.ip_address.endsWith('.1'));
-
-        let allClients = gatewayData
-            ? this.rawDevices.filter(d => d.mac_address !== gatewayData.mac_address)
-            : [...this.rawDevices];
-
-        if (!gatewayData) {
-            gatewayData = {
-                ip_address: window.aurelisGatewayIp || 'Gateway',
-                hostname: 'Router',
-                status: 'reachable',
-                mac_address: 'N/A'
-            };
-        }
-
-        // Priority sort: Reachable -> Unreachable -> Offline, then newest firstSeen
         const statePriority = (s) => {
             const st = (s || 'offline').toLowerCase();
             if (st === 'reachable' || st === 'online') return 0;
@@ -393,15 +366,77 @@ class Topology3D {
             return 2;
         };
 
+        const isDisconnected = window.aurelisNetworkConnected === false;
+
+        // Pick gateway strictly from reachable devices in Live mode (never attach virtual NICs to an offline cached router)
+        const reachableDevices = isDisconnected
+            ? []
+            : this.rawDevices.filter(d => statePriority(d.status) === 0);
+
+        let gatewayData = null;
+        if (this.filterMode === 'live') {
+            if (!isDisconnected && reachableDevices.length > 0) {
+                gatewayData = window.findGatewayDevice
+                    ? window.findGatewayDevice(reachableDevices)
+                    : reachableDevices.find(d => d.ip_address.endsWith('.1'));
+            }
+        } else {
+            gatewayData = window.findGatewayDevice
+                ? window.findGatewayDevice(this.rawDevices)
+                : this.rawDevices.find(d => d.ip_address.endsWith('.1'));
+        }
+
+        let allClients = gatewayData
+            ? this.rawDevices.filter(d => d.mac_address !== gatewayData.mac_address)
+            : [...this.rawDevices];
+
         allClients.sort((a, b) => {
             const rankDiff = statePriority(a.status) - statePriority(b.status);
             if (rankDiff !== 0) return rankDiff;
             return (b.firstSeen || 0) - (a.firstSeen || 0);
         });
 
-        const liveClients = allClients.filter(d => statePriority(d.status) === 0);
+        const liveClients = isDisconnected
+            ? []
+            : allClients.filter(d => statePriority(d.status) === 0);
+
         if (liveCountEl) liveCountEl.textContent = String(liveClients.length);
         if (allCountEl) allCountEl.textContent = String(allClients.length);
+
+        // Guard: When disconnected or when Live mode has zero active gateway/nodes, show clean empty state
+        if (this.rawDevices.length === 0 || (this.filterMode === 'live' && (isDisconnected || (!gatewayData && liveClients.length === 0)))) {
+            if (thresholdBadge) thresholdBadge.style.display = 'none';
+            if (this.pinMarker) this.pinMarker.style.display = 'none';
+
+            const routerNameEl = document.getElementById('map-router-name');
+            const routerIpEl = document.getElementById('map-router-ip');
+            if (routerNameEl) routerNameEl.textContent = isDisconnected ? 'Disconnected' : 'No Active Gateway';
+            if (routerIpEl) routerIpEl.textContent = '';
+
+            if (scanOverlay) {
+                scanOverlay.style.display = 'flex';
+                if (mapScanTitle) {
+                    mapScanTitle.textContent = isDisconnected ? 'Wi-Fi / LAN Disconnected' : 'No Live Topology Detected';
+                }
+                if (mapScanSub) {
+                    mapScanSub.textContent = isDisconnected
+                        ? 'Reconnect to a network to map live devices, or switch to "All" to inspect cached history.'
+                        : 'Click "Scan Network" on Overview to discover active hosts.';
+                }
+            }
+            return;
+        }
+
+        if (!gatewayData) {
+            gatewayData = {
+                ip_address: window.aurelisGatewayIp || 'Gateway',
+                hostname: 'Router',
+                status: isDisconnected ? 'offline' : 'reachable',
+                mac_address: 'N/A'
+            };
+        }
+
+        if (scanOverlay) scanOverlay.style.display = 'none';
 
         // Apply Live vs. All filter
         const filteredClients = this.filterMode === 'live' ? liveClients : allClients;
@@ -419,7 +454,7 @@ class Topology3D {
                 thresholdBadge.style.display = 'inline-flex';
             } else if (this.filterMode === 'live' && liveClients.length === 0 && allClients.length > 0) {
                 thresholdBadge.textContent = `0 LIVE • ${allClients.length} HISTORICAL`;
-                thresholdBadge.style.display = 'inline-flex';
+                thresholdBadge.display = 'inline-flex';
             } else {
                 thresholdBadge.style.display = 'none';
             }
@@ -446,11 +481,12 @@ class Topology3D {
         const routerIpEl = document.getElementById('map-router-ip');
         const pinTitleEl = document.getElementById('router-pin-title');
 
+        const isGwOffline = statePriority(gatewayData.status) !== 0;
         const routerLabel = (gatewayData.hostname && gatewayData.hostname !== 'Unknown')
             ? gatewayData.hostname
             : `Gateway (${gatewayData.ip_address})`;
 
-        if (routerNameEl) routerNameEl.textContent = routerLabel;
+        if (routerNameEl) routerNameEl.textContent = isGwOffline ? `${routerLabel} (Offline)` : routerLabel;
         if (routerIpEl) routerIpEl.textContent = `[${gatewayData.ip_address}]`;
         if (pinTitleEl) pinTitleEl.textContent = `${routerLabel} • ${gatewayData.ip_address}`;
         if (this.pinMarker) this.pinMarker.style.display = 'flex';

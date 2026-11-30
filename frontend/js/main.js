@@ -813,6 +813,41 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
 
             if (!data.success) return;
+
+            // Sync subnet, gateway & disconnected state dynamically on every poll
+            const ipDisplay = document.getElementById('gateway-ip-display');
+            const statusText = document.querySelector('.status-text');
+            const statusDot = document.querySelector('.status-dot');
+
+            window.aurelisNetworkConnected = data.network_connected !== false;
+            if (data.local_ip) window.aurelisLocalIp = data.local_ip;
+            if (data.network_cidr) window.aurelisSubnet = data.network_cidr;
+            window.aurelisGatewayIp = data.gateway_ip || null;
+
+            if (!window.aurelisNetworkConnected) {
+                if (ipDisplay) ipDisplay.textContent = 'NETWORK DISCONNECTED';
+                if (statusText) statusText.textContent = 'Wi-Fi / LAN Disconnected';
+                if (statusDot) statusDot.className = 'status-dot offline';
+
+                deviceTracker.forEach(dev => {
+                    dev.status = 'offline';
+                    dev.missedScans = 3;
+                    dev.seenInCurrentSession = false;
+                });
+                saveInventoryToCache();
+                renderDevices();
+                syncDiagnosticsGatewayContext();
+                if (document.getElementById('map')?.classList.contains('active')) {
+                    drawNetworkMap();
+                }
+            } else {
+                if (ipDisplay && data.network_cidr && data.local_ip) {
+                    ipDisplay.textContent = `SUBNET: ${data.network_cidr} (HOST: ${data.local_ip})`;
+                }
+                if (statusText) statusText.textContent = 'Network Monitoring Active';
+                if (statusDot) statusDot.className = 'status-dot online';
+            }
+
             if (data.gateway_ip) window.aurelisGatewayIp = data.gateway_ip;
 
             // --- NEW: Update Top Bar Last Scan Time ---
@@ -1956,7 +1991,95 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
     const uploadPcapBtn = document.getElementById('upload-pcap-btn');
     const pcapFileInput = document.getElementById('pcap-file-input');
+    const pcapSearchInput = document.getElementById('pcap-packet-search');
     let pcapProtocolChartInstance = null;
+    let currentPcapData = null;
+    let activePcapProtoFilter = 'ALL';
+
+    function formatCaptureBytes(bytes) {
+        if (bytes >= 1024 * 1024) {
+            return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        }
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+
+    function renderFilteredPcapPackets() {
+        const packetsBody = document.getElementById('pcap-packets-body');
+        const headingEl = document.getElementById('pcap-inspector-heading');
+        if (!packetsBody || !currentPcapData) return;
+
+        const query = (pcapSearchInput?.value || '').trim().toLowerCase();
+        const allDecoded = currentPcapData.packets || [];
+
+        const filtered = allDecoded.filter(p => {
+            const proto = (p.protocol || '').toUpperCase();
+            if (activePcapProtoFilter !== 'ALL') {
+                if (activePcapProtoFilter === 'WEB') {
+                    if (!['HTTP', 'HTTPS/TLS', 'HTTP-5000', 'HTTP-ALT', 'HTTPS-ALT', 'QUIC'].includes(proto)) return false;
+                } else if (activePcapProtoFilter === 'DNS') {
+                    if (!['DNS', 'MDNS'].includes(proto)) return false;
+                } else if (activePcapProtoFilter === 'ICMP') {
+                    if (!['ICMP', 'ICMPV6'].includes(proto)) return false;
+                } else if (proto !== activePcapProtoFilter) {
+                    return false;
+                }
+            }
+
+            if (!query) return true;
+            return (
+                String(p.no).includes(query) ||
+                (p.source || '').toLowerCase().includes(query) ||
+                (p.destination || '').toLowerCase().includes(query) ||
+                proto.toLowerCase().includes(query) ||
+                (p.info || '').toLowerCase().includes(query)
+            );
+        });
+
+        const visibleRows = filtered.slice(0, 100);
+
+        if (headingEl) {
+            const capNote = filtered.length > 100
+                ? `Previewing 100 of ${filtered.length} matching frames`
+                : `${filtered.length} matching frames`;
+            headingEl.textContent = `Decoded Frame Inspector (${capNote} / ${currentPcapData.total_packets.toLocaleString()} Total)`;
+        }
+
+        if (visibleRows.length === 0) {
+            packetsBody.innerHTML = `<tr><td colspan="7" style="text-align: center; opacity: 0.6;">No decoded packets match the active protocol or search filter.</td></tr>`;
+            return;
+        }
+
+        packetsBody.innerHTML = visibleRows.map(p => `
+            <tr>
+                <td class="font-mono">${p.no}</td>
+                <td class="font-mono" style="opacity: 0.7; white-space: nowrap;">${p.time}</td>
+                <td class="font-mono">${p.source}</td>
+                <td class="font-mono">${p.destination}</td>
+                <td><span class="badge badge-online">${p.protocol}</span></td>
+                <td class="font-mono">${p.length}</td>
+                <td class="font-mono" style="opacity: 0.85;">${p.info}</td>
+            </tr>
+        `).join('');
+    }
+
+    document.querySelectorAll('[data-pcap-proto]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            activePcapProtoFilter = (btn.getAttribute('data-pcap-proto') || 'ALL').trim().toUpperCase();
+            document.querySelectorAll('[data-pcap-proto]').forEach(b => {
+                b.classList.toggle('active', b === btn);
+            });
+
+            // Clear leftover protocol keywords (e.g., "udp") when switching protocol tabs
+            const currentSearch = (pcapSearchInput?.value || '').trim().toLowerCase();
+            if (['tcp', 'udp', 'http', 'https', 'tls', 'dns', 'arp', 'icmp', 'quic'].includes(currentSearch)) {
+                pcapSearchInput.value = '';
+            }
+
+            renderFilteredPcapPackets();
+        });
+    });
+
+    pcapSearchInput?.addEventListener('input', renderFilteredPcapPackets);
 
     if (uploadPcapBtn && pcapFileInput) {
         uploadPcapBtn.addEventListener('click', () => pcapFileInput.click());
@@ -1985,21 +2108,40 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 const d = result.data;
+                currentPcapData = d;
+                activePcapProtoFilter = 'ALL';
+                document.querySelectorAll('[data-pcap-proto]').forEach(b => {
+                    b.classList.toggle('active', b.getAttribute('data-pcap-proto') === 'ALL');
+                });
+                if (pcapSearchInput) pcapSearchInput.value = '';
+
                 document.getElementById('pcap-empty-state').style.display = 'none';
                 document.getElementById('pcap-results-container').style.display = 'block';
 
                 document.getElementById('pcap-stat-packets').textContent = d.total_packets.toLocaleString();
-                document.getElementById('pcap-stat-file').textContent = d.filename;
-                document.getElementById('pcap-stat-bytes').textContent = `${(d.total_bytes / 1024).toFixed(1)} KB`;
+                const fileEl = document.getElementById('pcap-stat-file');
+                fileEl.textContent = d.filename;
+                fileEl.title = d.filename;
+
+                const volEl = document.getElementById('pcap-stat-bytes');
+                volEl.textContent = formatCaptureBytes(d.total_bytes);
+                volEl.title = `${d.total_bytes.toLocaleString()} bytes`;
                 document.getElementById('pcap-stat-avg').textContent = `Avg ${d.avg_packet_size} B / packet`;
+
                 document.getElementById('pcap-stat-duration').textContent = `${d.duration_sec} s`;
                 document.getElementById('pcap-stat-pps').textContent = `${d.packets_per_sec} packets/sec`;
 
-                const protoEntries = Object.entries(d.protocols);
-                document.getElementById('pcap-stat-top-proto').textContent = protoEntries[0]?.[0] || '--';
-                document.getElementById('pcap-stat-format').textContent = `Wireshark ${d.format} Trace`;
+                // Explicitly sort protocols by descending packet count (prevents Flask alphabetical key sorting)
+                const protoEntries = Object.entries(d.protocols).sort((a, b) => b[1] - a[1]);
+                document.getElementById('pcap-stat-top-proto').textContent = d.top_protocol || protoEntries[0]?.[0] || '--';
+                document.getElementById('pcap-stat-format').textContent = `${d.format} • ${d.link_layer || 'Ethernet'}`;
 
-                // Security Observations
+                const linkMetaEl = document.getElementById('pcap-link-layer-meta');
+                if (linkMetaEl) {
+                    linkMetaEl.textContent = `Link Layer: ${d.link_layer || 'Ethernet II'} • Format: ${d.format}`;
+                }
+
+                // Security & Traffic Observations
                 const obsContainer = document.getElementById('pcap-observations-list');
                 obsContainer.innerHTML = d.observations.map(obs => {
                     const color = obs.severity === 'critical' ? '#FF6B8B' : obs.severity === 'warning' ? '#FFB347' : '#51A7F8';
@@ -2011,7 +2153,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `;
                 }).join('');
 
-                // Protocol Doughnut Chart
+                // Protocol Doughnut Chart (sorted highest -> lowest)
                 const protoCanvas = document.getElementById('pcap-protocol-chart');
                 if (protoCanvas) {
                     if (pcapProtocolChartInstance) pcapProtocolChartInstance.destroy();
@@ -2043,25 +2185,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 const talkersBody = document.getElementById('pcap-talkers-body');
                 talkersBody.innerHTML = d.top_talkers.map(t => `
                     <tr>
-                        <td class="font-mono" style="font-size: 11.5px;">${t.flow}</td>
-                        <td class="font-mono">${t.packets}</td>
-                        <td class="font-mono">${(t.bytes / 1024).toFixed(2)} KB</td>
+                        <td class="font-mono pcap-talker-flow" style="font-size: 11.5px;" title="${t.flow}">${t.flow}</td>
+                        <td class="font-mono" style="text-align: right;">${t.packets.toLocaleString()}</td>
+                        <td class="font-mono" style="text-align: right;">${formatCaptureBytes(t.bytes)}</td>
                     </tr>
                 `).join('');
 
-                // Sample Packets Table
-                const packetsBody = document.getElementById('pcap-packets-body');
-                packetsBody.innerHTML = d.packets.map(p => `
-                    <tr>
-                        <td class="font-mono">${p.no}</td>
-                        <td class="font-mono" style="opacity: 0.7;">${p.time}</td>
-                        <td class="font-mono">${p.source}</td>
-                        <td class="font-mono">${p.destination}</td>
-                        <td><span class="badge badge-online">${p.protocol}</span></td>
-                        <td class="font-mono">${p.length}</td>
-                        <td class="font-mono" style="opacity: 0.85;">${p.info}</td>
-                    </tr>
-                `).join('');
+                // Render Decoded Frame Inspector
+                renderFilteredPcapPackets();
             } catch (err) {
                 console.error('PCAP upload error:', err);
                 alert('Failed to analyze capture file.');
