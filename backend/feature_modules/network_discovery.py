@@ -187,48 +187,93 @@ def resolve_hostname(ip_str):
     return "Unknown"
 
 
+# Common service & mobile wake ports (80 HTTP, 443 HTTPS, 445 SMB, 5353 mDNS, 62078 Apple iOS lockdown)
+_TCP_WAKE_PORTS = (80, 443, 445, 5353, 62078)
+# Connection refused (RST) still proves the target IP stack is alive and awake on the LAN
+_TCP_ALIVE_ERRNOS = {0, 61, 111, 10061}
+
+
+def _tcp_probe_host(ip_str, timeout=0.14):
+    """Sends lightweight TCP SYN probes to wake sleeping Wi-Fi radios and detect ping-blocked hosts."""
+    for port in _TCP_WAKE_PORTS:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            rc = sock.connect_ex((ip_str, port))
+            if rc in _TCP_ALIVE_ERRNOS:
+                return True
+        except Exception:
+            pass
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    return False
+
+
 def discover_devices(timeout=0.25):
     """
-    Identifies reachable devices within the authorized local network.
+    Identifies reachable devices within the authorized local network using
+    Multi-Tier Reachability (Layer 3 ICMP + Layer 4 TCP SYN + Layer 2 ARP cache).
     """
     net_info = get_local_network_info()
     network_cidr = net_info["network_cidr"]
-    
+    local_ip = net_info.get("local_ip")
+
     discovered_devices = []
     try:
         network = ipaddress.ip_network(network_cidr, strict=False)
     except ValueError:
         return discovered_devices
 
-    # OS-specific ping parameters
     sys_platform = platform.system().lower()
-    
     if sys_platform == "windows":
         param, timeout_param, timeout_val = "-n", "-w", str(max(1, int(timeout * 1000)))
-    elif sys_platform == "darwin": # macOS
+    elif sys_platform == "darwin":
         param, timeout_param, timeout_val = "-c", "-t", str(timeout)
-    else: # Linux
+    else:
         param, timeout_param, timeout_val = "-c", "-W", str(timeout)
 
-    def ping_host(ip_str):
+    icmp_responded = set()
+    tcp_responded = set()
+    probe_lock = threading.Lock()
+
+    def multi_tier_sweep_host(ip_str):
+        # Tier 1: Layer 3 ICMP Echo
+        icmp_ok = False
         try:
-            subprocess.run(
+            res = subprocess.run(
                 ["ping", param, "1", timeout_param, timeout_val, ip_str],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=timeout + 1.0 
+                timeout=timeout + 1.0
             )
+            icmp_ok = (res.returncode == 0)
         except (subprocess.TimeoutExpired, subprocess.CalledProcessError, FileNotFoundError):
             pass
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_PINGS) as executor:
-        executor.map(ping_host, (str(ip) for ip in network.hosts()))
+        if icmp_ok:
+            with probe_lock:
+                icmp_responded.add(ip_str)
+            return
 
+        # Tier 2: Layer 4 TCP SYN probe (wakes sleeping phones & triggers OS ARP resolution)
+        if _tcp_probe_host(ip_str, timeout=0.14):
+            with probe_lock:
+                tcp_responded.add(ip_str)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_PINGS) as executor:
+        list(executor.map(multi_tier_sweep_host, (str(ip) for ip in network.hosts())))
+
+    # Tier 3: Layer 2 OS ARP table read (unblockable by host firewalls)
     arp_table = get_arp_table()
     by_mac, by_hostname = get_device_registry_map()
 
     valid_entries = []
     for ip_str, mac in arp_table.items():
+        if mac == "ff:ff:ff:ff:ff:ff":
+            continue
         try:
             ip_obj = ipaddress.ip_address(ip_str)
             if ip_obj in network and ip_obj != network.network_address and ip_obj != network.broadcast_address:
@@ -261,7 +306,6 @@ def discover_devices(timeout=0.25):
 
             needs_lookup.append((ip_str, mac_lower))
 
-    # Batch-resolve all remaining uncached hostnames concurrently within a strict 0.8s ceiling
     if needs_lookup:
         is_windows = (sys_platform == "windows")
         max_workers = min(32, max(1, len(needs_lookup) * (2 if is_windows else 1)))
@@ -299,14 +343,12 @@ def discover_devices(timeout=0.25):
         finally:
             dns_executor.shutdown(wait=False)
 
-    # Assemble device payloads and defer SQLite registry writes safely to this single thread
     pending_registry_upserts = []
     for ip_str, mac in valid_entries:
         mac_lower = mac.lower()
         resolved_name = resolved_hostnames.get((ip_str, mac_lower), "Unknown")
         reg = by_mac.get(mac_lower)
 
-        # Randomized MAC hostname carry-over if device re-randomized its MAC
         if not reg and resolved_name != "Unknown" and resolved_name.lower() in by_hostname:
             inherited = by_hostname[resolved_name.lower()]
             pending_registry_upserts.append({
@@ -325,6 +367,14 @@ def discover_devices(timeout=0.25):
         display_name = custom_name if custom_name else resolved_name
         meta = classify_device(mac, resolved_name, custom_name, override_type)
 
+        # Priority reachability tag (no cross-layer averaging): ICMP -> TCP -> ARP
+        if ip_str in icmp_responded or ip_str == local_ip:
+            reachability_tier = "ICMP"
+        elif ip_str in tcp_responded:
+            reachability_tier = "TCP"
+        else:
+            reachability_tier = "ARP"
+
         discovered_devices.append({
             "ip_address": ip_str,
             "mac_address": mac,
@@ -335,7 +385,8 @@ def discover_devices(timeout=0.25):
             "vendor": meta["vendor"],
             "is_randomized": meta["is_randomized"],
             "is_trusted": is_trusted,
-            "status": "reachable"
+            "status": "reachable",
+            "reachability_tier": reachability_tier
         })
 
     for item in pending_registry_upserts:

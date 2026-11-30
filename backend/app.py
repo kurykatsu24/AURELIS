@@ -1,10 +1,12 @@
 import concurrent.futures
+import ipaddress
+import json
 import threading
 import time
-from flask import Flask, jsonify, request, Response
+from flask import Flask, jsonify, request, Response, stream_with_context
 from flask_cors import CORS
 from backend.feature_modules.network_discovery import get_local_network_info, get_cached_network_info, discover_devices
-from backend.feature_modules.diagnostics import run_ping, run_traceroute
+from backend.feature_modules.diagnostics import run_ping, run_traceroute, run_single_probe
 from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection, get_persistent_inventory, delete_inventory_device, delete_ping_logs_for_ip
 from backend.feature_modules.device_classifier import classify_device
 from backend.feature_modules.port_scanner import (
@@ -90,7 +92,8 @@ def run_scan_cycle():
             ip_address=ping_res.get("target"),
             status=ping_res.get("status"),
             loss=ping_res.get("packet_loss_percent"),
-            latency=ping_res.get("avg_latency_ms")
+            latency=ping_res.get("avg_latency_ms"),
+            probe_method=ping_res.get("probe_method", "ICMP")
         )
 
         with cache_lock:
@@ -98,7 +101,8 @@ def run_scan_cycle():
             latest_scan_cache["last_scanned"] = time.time()
             latest_scan_cache["gateway_health"] = {
                 "latency": ping_res.get("avg_latency_ms", 0.0),
-                "loss": ping_res.get("packet_loss_percent", 0.0)
+                "loss": ping_res.get("packet_loss_percent", 0.0),
+                "probe_method": ping_res.get("probe_method", "ICMP")
             }
             latest_scan_cache["network_connected"] = True
     except Exception as e:
@@ -203,10 +207,9 @@ def update_device_registry():
 
 @app.route('/api/diagnostics/ping', methods=['POST'])
 def diagnostic_ping():
-    """Phase 3: Execute targeted ICMP ping diagnostics against a specific IP."""
-    from flask import request
+    """Phase 3: Execute targeted Multi-Tier burst ping diagnostics against a specific IP."""
     data = request.get_json() or {}
-    ip_address = data.get("ip_address")
+    ip_address = (data.get("ip_address") or "").strip()
     count = data.get("count", 4)
 
     if not ip_address:
@@ -216,16 +219,15 @@ def diagnostic_ping():
         }), 400
 
     try:
-        # Enforce reasonable packet count limits to prevent abuse/timeouts
         count = max(1, min(int(count), 10))
         result = run_ping(ip_address, count=count)
 
-        # Log the ping test to the SQLite database
         log_ping(
             ip_address=result.get("target"),
             status=result.get("status"),
             loss=result.get("packet_loss_percent"),
-            latency=result.get("avg_latency_ms")
+            latency=result.get("avg_latency_ms"),
+            probe_method=result.get("probe_method", "ICMP")
         )
 
         return jsonify({
@@ -237,6 +239,109 @@ def diagnostic_ping():
             "success": False,
             "error": str(e)
         }), 500
+
+
+@app.route('/api/diagnostics/ping/stream', methods=['GET'])
+def diagnostic_ping_stream():
+    """Continuous Live Ping SSE stream (streams in memory; commits 1 summary row on Stop)."""
+    ip_address = (request.args.get("ip_address") or "").strip()
+    try:
+        ipaddress.ip_address(ip_address)
+    except ValueError:
+        return jsonify({"success": False, "error": "Invalid target IP address."}), 400
+
+    def event_stream():
+        seq = 0
+        sent = 0
+        received = 0
+        rtts = []
+        jitter_ms = 0.0
+        prev_rtt = None
+        last_method = "ICMP"
+
+        while True:
+            tick_start = time.monotonic()
+            seq += 1
+            sent += 1
+            probe = run_single_probe(ip_address, timeout=1.0)
+
+            if probe["reachable"] and probe["rtt_ms"] is not None:
+                received += 1
+                rtt = float(probe["rtt_ms"])
+                rtts.append(rtt)
+                last_method = probe["probe_method"]
+                if prev_rtt is not None:
+                    diff = abs(rtt - prev_rtt)
+                    jitter_ms = round(jitter_ms + (diff - jitter_ms) / 4.0, 2)
+                prev_rtt = rtt
+                status = "reachable"
+            else:
+                rtt = None
+                status = "unreachable"
+
+            loss_pct = round(((sent - received) / sent) * 100.0, 1)
+            avg_ms = round(sum(rtts) / len(rtts), 1) if rtts else 0.0
+            min_ms = round(min(rtts), 1) if rtts else 0.0
+            max_ms = round(max(rtts), 1) if rtts else 0.0
+
+            payload = {
+                "seq": seq,
+                "target": ip_address,
+                "status": status,
+                "probe_method": last_method if received > 0 else "NONE",
+                "rtt_ms": rtt,
+                "jitter_ms": jitter_ms,
+                "min_latency_ms": min_ms,
+                "avg_latency_ms": avg_ms,
+                "max_latency_ms": max_ms,
+                "packets_sent": sent,
+                "packets_received": received,
+                "packet_loss_percent": loss_pct,
+                "timestamp": time.strftime("%H:%M:%S")
+            }
+            yield f"data: {json.dumps(payload)}\n\n"
+
+            elapsed = time.monotonic() - tick_start
+            sleep_for = max(0.15, 1.0 - elapsed)
+            time.sleep(sleep_for)
+
+    headers = {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no"
+    }
+    return Response(stream_with_context(event_stream()), headers=headers)
+
+
+@app.route('/api/diagnostics/ping/commit', methods=['POST'])
+def diagnostic_ping_commit():
+    """Persists 1 aggregated summary log when a Continuous Live Ping session stops."""
+    data = request.get_json(silent=True) or {}
+    ip_address = (data.get("ip_address") or "").strip()
+    sent = int(data.get("packets_sent", 0))
+
+    if not ip_address or sent <= 0:
+        return jsonify({"success": False, "error": "No live ping samples to record."}), 400
+
+    received = int(data.get("packets_received", 0))
+    status = "reachable" if received > 0 else "unreachable"
+    loss = round(float(data.get("packet_loss_percent", 100.0)), 1)
+    avg_lat = round(float(data.get("avg_latency_ms", 0.0)), 1)
+    base_method = (data.get("probe_method") or "ICMP").upper()
+    tag = f"LIVE-{base_method}" if base_method != "NONE" else "LIVE"
+
+    try:
+        log_ping(
+            ip_address=ip_address,
+            status=status,
+            loss=loss,
+            latency=avg_lat,
+            probe_method=tag
+        )
+        return jsonify({"success": True}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
+
 
 @app.route("/api/diagnostics/ports", methods=["POST"])
 def run_port_scan():
@@ -277,16 +382,16 @@ def clear_history():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+
 @app.route('/api/history/export/scans', methods=['GET'])
 def export_scans_csv():
     import csv
     import io
-    from flask import Response
     try:
         scans = get_all_scans_for_export()
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(['Scan ID', 'Timestamp', 'Discovered Count'])
+        writer.writerow(['Scan ID', 'Timestamp', 'Discovered Devices'])
         for s in scans:
             writer.writerow([s['id'], s['timestamp'], s['discovered_count']])
         
@@ -298,18 +403,18 @@ def export_scans_csv():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+
 @app.route('/api/history/export/pings', methods=['GET'])
 def export_pings_csv():
     import csv
     import io
-    from flask import Response
     try:
         pings = get_all_pings_for_export()
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(['Timestamp', 'Target IP', 'Status', 'Packet Loss (%)', 'Avg Latency (ms)'])
+        writer.writerow(['Timestamp', 'Target IP', 'Status', 'Probe Method', 'Packet Loss (%)', 'Avg Latency (ms)'])
         for p in pings:
-            writer.writerow([p['timestamp'], p['ip_address'], p['status'], p['packet_loss_percent'], p['avg_latency_ms']])
+            writer.writerow([p['timestamp'], p['ip_address'], p['status'], p.get('probe_method', 'ICMP'), p['packet_loss_percent'], p['avg_latency_ms']])
         
         return Response(
             output.getvalue(),

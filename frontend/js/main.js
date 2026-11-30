@@ -573,7 +573,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (state === 'reachable') {
                 badgeClass = 'badge-online';
-                displayStatus = 'Reachable';
+                const tier = (device.reachability_tier || 'ICMP').toUpperCase();
+                displayStatus = tier !== 'ICMP' ? `Reachable (${tier})` : 'Reachable';
             } else if (state === 'unreachable') {
                 badgeClass = 'badge-unreachable';
                 displayStatus = 'Unreachable';
@@ -872,7 +873,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             isBackendOnline = true;
             const incomingSignature = `${data.last_scanned || ''}|${data.devices.length}|` +
-                data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.hostname}:${d.device_type}:${d.is_trusted}`).join(',');
+                data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.reachability_tier || 'ICMP'}:${d.hostname}:${d.device_type}:${d.is_trusted}`).join(',');
 
             if (incomingSignature !== lastDeviceSyncSignature) {
                 lastDeviceSyncSignature = incomingSignature;
@@ -909,6 +910,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         lastNewDeviceName = device.hostname || device.ip_address;
                     } else {
                         const existing = deviceTracker.get(device.mac_address);
+                        existing.status = incomingStatus;
+                        existing.reachability_tier = device.reachability_tier || existing.reachability_tier || 'ICMP';
+                        existing.seenInCurrentSession = true;
                         existing.ip_address = device.ip_address;
                         existing.hostname = device.hostname;
                         existing.raw_hostname = device.raw_hostname || existing.raw_hostname;
@@ -1209,10 +1213,173 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initCustomIpDropdowns();
 
-    // Targeted Ping Execution (Syncs results back to Tracker)
+    // ==========================================
+    // Targeted Ping Execution: Burst & Continuous Live Stream
+    // ==========================================
     const runPingBtn = document.getElementById('run-ping-btn');
+    const startLivePingBtn = document.getElementById('start-live-ping-btn');
+    const stopLivePingBtn = document.getElementById('stop-live-ping-btn');
     const pingInput = document.getElementById('ping-target-input');
     const pingResultsPanel = document.getElementById('ping-results-panel');
+    const livePingChartWrap = document.getElementById('live-ping-chart-wrap');
+    const livePingStatusBadge = document.getElementById('live-ping-status-badge');
+    const livePingStatusText = document.getElementById('live-ping-status-text');
+
+    let activePingMode = 'burst';
+    let livePingEventSource = null;
+    let livePingChartInstance = null;
+    let livePingSessionStats = null;
+
+    function syncPingResultToDeviceTracker(ip, rawStatus, tier = 'ICMP') {
+        const pingStatus = normalizeDeviceStatus(rawStatus);
+        for (const [, device] of deviceTracker.entries()) {
+            if (device.ip_address === ip) {
+                device.status = pingStatus;
+                if (pingStatus === 'reachable') {
+                    device.reachability_tier = tier;
+                    device.seenInCurrentSession = true;
+                    device.missedScans = 0;
+                    device.firstSeen = new Date();
+                } else {
+                    device.missedScans = Math.max(1, device.missedScans || 1);
+                }
+                break;
+            }
+        }
+        saveInventoryToCache();
+        renderDevices();
+        if (document.getElementById('map')?.classList.contains('active')) {
+            drawNetworkMap();
+        }
+    }
+
+    function initLivePingChart() {
+        const canvas = document.getElementById('live-ping-chart');
+        if (!canvas) return;
+        if (livePingChartInstance) livePingChartInstance.destroy();
+
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, 210);
+        grad.addColorStop(0, 'rgba(81, 167, 248, 0.35)');
+        grad.addColorStop(1, 'rgba(81, 167, 248, 0.0)');
+
+        livePingChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'RTT (ms)',
+                        data: [],
+                        borderColor: '#51A7F8',
+                        backgroundColor: grad,
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 3,
+                        pointBackgroundColor: '#08090C',
+                        pointBorderColor: '#51A7F8'
+                    },
+                    {
+                        label: 'Jitter (ms)',
+                        data: [],
+                        borderColor: '#EA7B94',
+                        backgroundColor: 'transparent',
+                        borderWidth: 1.8,
+                        borderDash: [4, 4],
+                        fill: false,
+                        tension: 0.3,
+                        pointRadius: 2
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                plugins: {
+                    legend: {
+                        labels: { color: '#cbd5e1', font: { family: 'Space Mono', size: 11 } }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        grid: { color: 'rgba(255,255,255,0.06)' },
+                        ticks: { color: '#a7a9b2' }
+                    },
+                    x: {
+                        grid: { display: false },
+                        ticks: { color: '#a7a9b2', maxTicksLimit: 8, maxRotation: 0 }
+                    }
+                }
+            }
+        });
+    }
+
+    async function stopAndCommitLivePing(commitToDb = true) {
+        if (livePingEventSource) {
+            livePingEventSource.close();
+            livePingEventSource = null;
+        }
+
+        if (startLivePingBtn) startLivePingBtn.style.display = activePingMode === 'live' ? 'inline-flex' : 'none';
+        if (stopLivePingBtn) stopLivePingBtn.style.display = 'none';
+        if (pingInput) pingInput.disabled = false;
+
+        if (livePingStatusBadge) {
+            livePingStatusBadge.classList.remove('is-streaming');
+        }
+        if (livePingStatusText) {
+            livePingStatusText.textContent = 'STREAM STOPPED • SUMMARY SAVED';
+        }
+
+        const snapshot = livePingSessionStats;
+        livePingSessionStats = null;
+
+        if (commitToDb && snapshot && snapshot.packets_sent > 0) {
+            try {
+                await fetch(`${API_BASE_URL}/diagnostics/ping/commit`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(snapshot)
+                });
+                const historySection = document.getElementById('history');
+                if (historySection && historySection.classList.contains('active')) fetchHistory();
+                loadAnalyticsDashboard();
+            } catch (err) {
+                console.error('Failed to commit live ping summary:', err);
+            }
+        }
+    }
+
+    document.querySelectorAll('[data-ping-mode]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const nextMode = btn.getAttribute('data-ping-mode');
+            if (nextMode === activePingMode) return;
+
+            if (livePingEventSource) {
+                await stopAndCommitLivePing(true);
+            }
+
+            activePingMode = nextMode;
+            document.querySelectorAll('[data-ping-mode]').forEach(b => {
+                b.classList.toggle('active', b === btn);
+            });
+
+            if (activePingMode === 'burst') {
+                if (runPingBtn) runPingBtn.style.display = 'inline-flex';
+                if (startLivePingBtn) startLivePingBtn.style.display = 'none';
+                if (stopLivePingBtn) stopLivePingBtn.style.display = 'none';
+                if (livePingChartWrap) livePingChartWrap.style.display = 'none';
+                if (livePingStatusBadge) livePingStatusBadge.style.display = 'none';
+            } else {
+                if (runPingBtn) runPingBtn.style.display = 'none';
+                if (startLivePingBtn) startLivePingBtn.style.display = 'inline-flex';
+                if (stopLivePingBtn) stopLivePingBtn.style.display = 'none';
+            }
+        });
+    });
 
     if (runPingBtn) {
         runPingBtn.addEventListener('click', async () => {
@@ -1223,7 +1390,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             runPingBtn.disabled = true;
-            runPingBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Testing...`;
+            runPingBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Probing...`;
             refreshIcons(runPingBtn);
 
             try {
@@ -1236,34 +1403,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 if (result.success) {
                     const data = result.data;
+                    const tier = (data.probe_method || 'ICMP').toUpperCase();
                     if (pingResultsPanel) pingResultsPanel.style.display = 'block';
+                    if (livePingChartWrap) livePingChartWrap.style.display = 'none';
+                    if (livePingStatusBadge) livePingStatusBadge.style.display = 'none';
 
-                    document.getElementById('res-status').textContent = data.status.toUpperCase();
+                    const statusEl = document.getElementById('res-status');
+                    statusEl.textContent = data.status.toUpperCase();
+                    statusEl.style.color = data.status === 'reachable' ? 'var(--color-online)' : '#FF6B8B';
+
+                    document.getElementById('res-probe-tier').textContent = data.status === 'reachable'
+                        ? `Verified via Layer ${tier === 'ARP' ? '2 ARP' : tier === 'TCP' ? '4 TCP' : '3 ICMP'}`
+                        : 'No reply across ARP / ICMP / TCP';
                     document.getElementById('res-loss').textContent = `${data.packet_loss_percent}%`;
+                    document.getElementById('res-latency-title').textContent = 'Avg Latency';
                     document.getElementById('res-latency').textContent = `${data.avg_latency_ms} ms`;
+                    document.getElementById('res-jitter-sub').textContent = `Min ${data.min_latency_ms} ms • Max ${data.max_latency_ms} ms`;
                     document.getElementById('res-received').textContent = `${data.packets_received}/${data.packets_sent}`;
+                    document.getElementById('res-minmax-sub').textContent = `${tier} burst probe`;
 
-                    // Sync the ping test result back to the central device tracker
-                    const pingStatus = normalizeDeviceStatus(data.status);
-                    for (const [, device] of deviceTracker.entries()) {
-                        if (device.ip_address === ip) {
-                            device.status = pingStatus;
-                            if (pingStatus === 'reachable') {
-                                device.seenInCurrentSession = true;
-                                device.missedScans = 0;
-                                device.firstSeen = new Date();
-                            } else {
-                                device.missedScans = Math.max(1, device.missedScans || 1);
-                            }
-                            break;
-                        }
-                    }
-
-                    saveInventoryToCache();
-                    renderDevices();
-                    if (document.getElementById('map')?.classList.contains('active')) {
-                        drawNetworkMap();
-                    }
+                    syncPingResultToDeviceTracker(ip, data.status, tier);
 
                     const historySection = document.getElementById('history');
                     if (historySection && historySection.classList.contains('active')) fetchHistory();
@@ -1280,6 +1439,105 @@ document.addEventListener('DOMContentLoaded', () => {
                 refreshIcons(runPingBtn);
             }
         });
+    }
+
+    if (startLivePingBtn) {
+        startLivePingBtn.addEventListener('click', () => {
+            const ip = pingInput?.value.trim();
+            if (!ip) {
+                alert("Please enter or select a valid IP address.");
+                return;
+            }
+
+            if (livePingEventSource) {
+                livePingEventSource.close();
+            }
+
+            livePingSessionStats = {
+                ip_address: ip,
+                packets_sent: 0,
+                packets_received: 0,
+                packet_loss_percent: 100.0,
+                avg_latency_ms: 0.0,
+                max_latency_ms: 0.0,
+                jitter_ms: 0.0,
+                probe_method: 'ICMP'
+            };
+
+            if (pingResultsPanel) pingResultsPanel.style.display = 'block';
+            if (livePingChartWrap) livePingChartWrap.style.display = 'block';
+            if (livePingStatusBadge) {
+                livePingStatusBadge.style.display = 'inline-flex';
+                livePingStatusBadge.classList.add('is-streaming');
+            }
+            if (livePingStatusText) {
+                livePingStatusText.textContent = `LIVE STREAMING (${ip}) • 1s INTERVAL`;
+            }
+
+            startLivePingBtn.style.display = 'none';
+            if (stopLivePingBtn) stopLivePingBtn.style.display = 'inline-flex';
+            if (pingInput) pingInput.disabled = true;
+
+            initLivePingChart();
+
+            const streamUrl = `${API_BASE_URL}/diagnostics/ping/stream?ip_address=${encodeURIComponent(ip)}`;
+            livePingEventSource = new EventSource(streamUrl);
+
+            livePingEventSource.onmessage = (event) => {
+                const tick = JSON.parse(event.data);
+                livePingSessionStats = {
+                    ip_address: tick.target,
+                    packets_sent: tick.packets_sent,
+                    packets_received: tick.packets_received,
+                    packet_loss_percent: tick.packet_loss_percent,
+                    avg_latency_ms: tick.avg_latency_ms,
+                    max_latency_ms: tick.max_latency_ms,
+                    jitter_ms: tick.jitter_ms,
+                    probe_method: tick.probe_method
+                };
+
+                const tier = (tick.probe_method || 'ICMP').toUpperCase();
+                const statusEl = document.getElementById('res-status');
+                statusEl.textContent = tick.status.toUpperCase();
+                statusEl.style.color = tick.status === 'reachable' ? 'var(--color-online)' : '#FF6B8B';
+
+                document.getElementById('res-probe-tier').textContent = tick.status === 'reachable'
+                    ? `Active via ${tier}`
+                    : 'Timeout (retrying...)';
+                document.getElementById('res-loss').textContent = `${tick.packet_loss_percent}%`;
+                document.getElementById('res-latency-title').textContent = 'Avg / Jitter';
+                document.getElementById('res-latency').textContent = `${tick.avg_latency_ms} ms`;
+                document.getElementById('res-jitter-sub').textContent = `Jitter: ${tick.jitter_ms} ms • Last: ${tick.rtt_ms !== null ? tick.rtt_ms + ' ms' : 'Timeout'}`;
+                document.getElementById('res-received').textContent = `${tick.packets_received}/${tick.packets_sent}`;
+                document.getElementById('res-minmax-sub').textContent = `Min ${tick.min_latency_ms} • Max ${tick.max_latency_ms} ms`;
+
+                if (livePingChartInstance) {
+                    livePingChartInstance.data.labels.push(tick.timestamp);
+                    livePingChartInstance.data.datasets[0].data.push(tick.rtt_ms);
+                    livePingChartInstance.data.datasets[1].data.push(tick.jitter_ms);
+
+                    if (livePingChartInstance.data.labels.length > 30) {
+                        livePingChartInstance.data.labels.shift();
+                        livePingChartInstance.data.datasets[0].data.shift();
+                        livePingChartInstance.data.datasets[1].data.shift();
+                    }
+                    livePingChartInstance.update('none');
+                }
+
+                syncPingResultToDeviceTracker(ip, tick.status, tier);
+            };
+
+            livePingEventSource.onerror = () => {
+                if (livePingStatusText) {
+                    livePingStatusText.textContent = 'STREAM INTERRUPTED';
+                }
+                stopAndCommitLivePing(true);
+            };
+        });
+    }
+
+    if (stopLivePingBtn) {
+        stopLivePingBtn.addEventListener('click', () => stopAndCommitLivePing(true));
     }
 
     // Targeted TCP Port & Service Scanner
@@ -1388,16 +1646,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 pingsData.data.forEach(ping => {
                     const tr = document.createElement('tr');
                     const badgeClass = ping.status === 'reachable' ? 'badge-online' : 'badge-offline';
+                    const method = (ping.probe_method || 'ICMP').toUpperCase();
                     tr.innerHTML = `
                         <td class="font-mono" style="opacity: 0.7;">${ping.timestamp}</td>
                         <td class="font-mono">${ping.ip_address}</td>
                         <td class="font-mono">${ping.avg_latency_ms} ms</td>
+                        <td><span class="probe-tier-pill">${method}</span></td>
                         <td><span class="badge ${badgeClass}">${ping.status.toUpperCase()}</span></td>
                     `;
                     historyPingsBody.appendChild(tr);
                 });
             } else if (historyPingsBody) {
-                historyPingsBody.innerHTML = `<tr><td colspan="4" style="text-align:center; opacity:0.6;">No ping diagnostics recorded yet.</td></tr>`;
+                historyPingsBody.innerHTML = `<tr><td colspan="5" style="text-align:center; opacity:0.6;">No ping diagnostics recorded yet.</td></tr>`;
             }
         } catch (error) {
             console.error("Failed to sync history logs:", error);
@@ -2506,7 +2766,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const normalizedStatus = normalizeDeviceStatus(liveDevice.status);
 
         if (normalizedStatus === 'reachable') {
-            statusEl.textContent = 'REACHABLE';
+            const tier = (liveDevice.reachability_tier || 'ICMP').toUpperCase();
+            statusEl.textContent = `REACHABLE (${tier})`;
             statusEl.style.color = 'var(--color-online, #34D399)';
         } else if (normalizedStatus === 'unreachable') {
             statusEl.textContent = 'UNREACHABLE';
@@ -2595,6 +2856,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function resetDiagnosticsPanels() {
+        // Stop & commit any running Continuous Live Ping stream before clearing panels
+        if (typeof stopAndCommitLivePing === 'function' && livePingEventSource) {
+            stopAndCommitLivePing(true);
+        }
+        if (livePingChartWrap) livePingChartWrap.style.display = 'none';
+        if (livePingStatusBadge) livePingStatusBadge.style.display = 'none';
+
         // 1. Reset Targeted Ping Test results & restore default active gateway IP
         const pingPanel = document.getElementById('ping-results-panel');
         const pingField = document.getElementById('ping-target-input');

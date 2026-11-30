@@ -310,15 +310,15 @@
                     </div>
                 </header>
 
-                <!-- Targeted Ping Test (ICMP Echo Diagnostics) -->
+                <!-- Targeted Ping Test (Multi-Tier Burst & Continuous Live Stream) -->
                 <div class="panel" style="margin-bottom: 24px;">
                     <div
                         style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
                         <div>
                             <h3 class="panel-title" style="margin-bottom: 6px;">Targeted Ping Test</h3>
                             <p style="font-size: 12px; color: var(--color-text-secondary); margin: 0;">
-                                Send ICMP Echo packets to verify host reachability, measure round-trip latency (ms),
-                                and detect packet loss.
+                                Multi-tier reachability (Layer 3 ICMP &rarr; Layer 4 TCP &rarr; Layer 2 ARP) with burst
+                                or continuous live latency &amp; jitter telemetry.
                             </p>
                         </div>
                         <div class="diag-context-pill font-mono" id="ping-gateway-context">
@@ -338,28 +338,69 @@
                             </button>
                             <div class="ip-dropdown-menu" id="ping-ip-dropdown"></div>
                         </div>
-                        <button id="run-ping-btn" class="btn-glass btn-glass-accent">Run Ping Test</button>
+
+                        <div class="ping-mode-switch" role="group" aria-label="Ping Test Mode">
+                            <button type="button" class="ping-mode-btn active" data-ping-mode="burst">
+                                Burst (4 Pings)
+                            </button>
+                            <button type="button" class="ping-mode-btn" data-ping-mode="live">
+                                Continuous Live
+                            </button>
+                        </div>
+
+                        <button id="run-ping-btn" class="btn-glass btn-glass-accent">
+                            <i data-lucide="activity" style="width: 14px; height: 14px;"></i> Run Ping Test
+                        </button>
+                        <button id="start-live-ping-btn" class="btn-glass btn-glass-accent" style="display: none;">
+                            <i data-lucide="play" style="width: 14px; height: 14px;"></i> Start Live Stream
+                        </button>
+                        <button id="stop-live-ping-btn" class="btn-glass btn-glass-critical" style="display: none;">
+                            <i data-lucide="square" style="width: 14px; height: 14px;"></i> Stop &amp; Save
+                        </button>
                     </div>
                 </div>
 
                 <div class="panel" id="ping-results-panel" style="display: none; margin-bottom: 24px;">
-                    <h3 class="panel-title" style="margin-bottom: 16px;">Diagnostic Results</h3>
+                    <div
+                        style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                        <h3 class="panel-title" style="margin: 0;">Diagnostic Results</h3>
+                        <div id="live-ping-status-badge" class="live-stream-badge font-mono" style="display: none;">
+                            <span class="live-pulse-dot"></span>
+                            <span id="live-ping-status-text">LIVE STREAMING &bull; 1s INTERVAL</span>
+                        </div>
+                    </div>
+
                     <div class="metrics-grid" style="margin-bottom: 0;">
                         <div class="metric-card">
-                            <h4 class="metric-title">Status</h4>
-                            <div class="metric-value" id="res-status" style="font-size: 1.5rem;">--</div>
+                            <h4 class="metric-title">Status &amp; Layer</h4>
+                            <div class="metric-value" id="res-status" style="font-size: 1.35rem;">--</div>
+                            <p class="metric-desc" id="res-probe-tier">Awaiting probe</p>
                         </div>
                         <div class="metric-card">
                             <h4 class="metric-title">Packet Loss</h4>
                             <div class="metric-value" id="res-loss">--</div>
+                            <p class="metric-desc">Rolling loss ratio</p>
                         </div>
                         <div class="metric-card">
-                            <h4 class="metric-title">Avg Latency</h4>
+                            <h4 class="metric-title" id="res-latency-title">Avg Latency</h4>
                             <div class="metric-value" id="res-latency">--</div>
+                            <p class="metric-desc" id="res-jitter-sub">Round-trip response</p>
                         </div>
                         <div class="metric-card">
                             <h4 class="metric-title">Received</h4>
                             <div class="metric-value" id="res-received">--</div>
+                            <p class="metric-desc" id="res-minmax-sub">Packets echoed</p>
+                        </div>
+                    </div>
+
+                    <div id="live-ping-chart-wrap" style="display: none; margin-top: 20px;">
+                        <div
+                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 11px; color: var(--color-text-secondary);">
+                            <span class="font-mono">REAL-TIME RTT (ms) &amp; JITTER TELEMETRY</span>
+                            <span class="font-mono" id="live-ping-sample-note">1 summary log saved on Stop</span>
+                        </div>
+                        <div style="height: 210px; position: relative;">
+                            <canvas id="live-ping-chart"></canvas>
                         </div>
                     </div>
                 </div>
@@ -639,12 +680,13 @@
                                         <th>Timestamp</th>
                                         <th>Target IP</th>
                                         <th>Latency</th>
+                                        <th>Method</th>
                                         <th>Status</th>
                                     </tr>
                                 </thead>
                                 <tbody id="history-pings-body">
                                     <tr>
-                                        <td colspan="4" style="text-align:center;">Loading pings...</td>
+                                        <td colspan="5" style="text-align:center;">Loading pings...</td>
                                     </tr>
                                 </tbody>
                             </table>
