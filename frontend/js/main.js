@@ -169,6 +169,28 @@ document.addEventListener('DOMContentLoaded', () => {
     let isBackendOnline = false;
     const INVENTORY_CACHE_KEY = 'aurelis-persistent-inventory-v1';
 
+    const KNOWN_GATEWAYS_KEY = 'aurelis-known-gateways-v1';
+
+    function getKnownGateways() {
+        try {
+            const raw = localStorage.getItem(KNOWN_GATEWAYS_KEY);
+            return new Set(raw ? JSON.parse(raw) : []);
+        } catch {
+            return new Set();
+        }
+    }
+
+    function rememberGatewayIp(ip) {
+        if (!ip) return;
+        const set = getKnownGateways();
+        if (!set.has(ip)) {
+            set.add(ip);
+            try {
+                localStorage.setItem(KNOWN_GATEWAYS_KEY, JSON.stringify([...set]));
+            } catch { }
+        }
+    }
+
     // Fetch Initial Network Info
     async function fetchNetworkInfo() {
         const ipDisplay = document.getElementById('gateway-ip-display');
@@ -183,6 +205,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 isBackendOnline = true;
                 window.aurelisLocalIp = data.local_ip;
                 window.aurelisGatewayIp = data.gateway_ip || null;
+                if (window.aurelisGatewayIp) rememberGatewayIp(window.aurelisGatewayIp);
                 window.aurelisSubnet = data.network_cidr || '';
                 ipDisplay.textContent = `SUBNET: ${data.network_cidr} (HOST: ${data.local_ip})`;
                 statusText.textContent = "Network Monitoring Active";
@@ -849,7 +872,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (statusDot) statusDot.className = 'status-dot online';
             }
 
-            if (data.gateway_ip) window.aurelisGatewayIp = data.gateway_ip;
+            if (data.gateway_ip) {
+                window.aurelisGatewayIp = data.gateway_ip;
+                rememberGatewayIp(data.gateway_ip);
+            }
 
             // --- NEW: Update Top Bar Last Scan Time ---
             const lastScanEl = document.querySelector('.last-scan span');
@@ -1951,14 +1977,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     || window.findGatewayDevice?.(Array.from(deviceTracker.values()))?.ip_address
                     || null;
 
-                const isGatewayIp = (ip) =>
-                    (activeGwIp && ip === activeGwIp) || ip.endsWith('.1') || ip.endsWith('.254');
+                const knownGateways = getKnownGateways();
+                if (activeGwIp) knownGateways.add(activeGwIp);
 
-                // Prioritize Gateway / Router at the top of the list, then highest latency
+                const isGatewayIp = (ip) =>
+                    knownGateways.has(ip) || ip.endsWith('.1') || ip.endsWith('.254');
+
+                // Pin Active Gateway (#1), Historical Gateways (#2), then client hosts by latency
                 const statsData = [...statsResult.data].sort((a, b) => {
-                    const aGw = isGatewayIp(a.ip_address) ? 1 : 0;
-                    const bGw = isGatewayIp(b.ip_address) ? 1 : 0;
-                    if (aGw !== bGw) return bGw - aGw;
+                    const aRank = (activeGwIp && a.ip_address === activeGwIp) ? 2 : (isGatewayIp(a.ip_address) ? 1 : 0);
+                    const bRank = (activeGwIp && b.ip_address === activeGwIp) ? 2 : (isGatewayIp(b.ip_address) ? 1 : 0);
+                    if (aRank !== bRank) return bRank - aRank;
                     return b.avg_latency - a.avg_latency;
                 });
 
@@ -2541,6 +2570,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     localStorage.removeItem('aurelis-scan-interval');
                     localStorage.removeItem('aurelis-fx-mode');
                     localStorage.removeItem(INVENTORY_CACHE_KEY);
+                    localStorage.removeItem(KNOWN_GATEWAYS_KEY);
 
                     alert("Factory Reset complete. AURELIS will now reload.");
                     window.location.reload(); // Refresh the page to reset all memory states
