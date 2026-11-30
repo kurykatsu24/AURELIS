@@ -188,3 +188,61 @@ def upsert_device_registry(mac_address, custom_name=None, device_type=None, is_t
                 updated_at = CURRENT_TIMESTAMP
         """, (mac_clean, clean_alias, clean_type, 1 if is_trusted else 0, last_hostname))
         conn.commit()
+
+def get_persistent_inventory():
+    """Returns the latest known state of every unique MAC address discovered across scans."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            WITH RankedDevices AS (
+                SELECT
+                    dh.ip_address,
+                    dh.mac_address,
+                    dh.hostname,
+                    dh.status,
+                    ns.timestamp AS last_seen,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY LOWER(dh.mac_address)
+                        ORDER BY dh.id DESC
+                    ) AS rn
+                FROM device_history dh
+                LEFT JOIN network_scans ns ON dh.scan_id = ns.id
+                WHERE dh.mac_address IS NOT NULL
+                  AND dh.mac_address != ''
+                  AND dh.mac_address != 'N/A'
+            )
+            SELECT
+                rd.ip_address,
+                rd.mac_address,
+                COALESCE(dr.custom_name, rd.hostname, dr.last_hostname, 'Unknown') AS hostname,
+                rd.hostname AS raw_hostname,
+                dr.custom_name,
+                dr.device_type,
+                COALESCE(dr.is_trusted, 0) AS is_trusted,
+                rd.status,
+                rd.last_seen
+            FROM RankedDevices rd
+            LEFT JOIN device_registry dr ON LOWER(rd.mac_address) = LOWER(dr.mac_address)
+            WHERE rd.rn = 1
+            ORDER BY rd.last_seen DESC
+        """)
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def delete_inventory_device(mac_address):
+    """Removes a stale/offline device from persistent inventory history and registry."""
+    mac_clean = mac_address.strip().lower()
+    with get_db_connection() as conn:
+        conn.execute("DELETE FROM device_history WHERE LOWER(mac_address) = ?", (mac_clean,))
+        conn.execute("DELETE FROM device_registry WHERE LOWER(mac_address) = ?", (mac_clean,))
+        conn.commit()
+
+
+def delete_ping_logs_for_ip(ip_address):
+    """Deletes all ping diagnostic logs for a target IP (syncs Host Stats & Recent Pings)."""
+    ip_clean = ip_address.strip()
+    with get_db_connection() as conn:
+        cursor = conn.execute("DELETE FROM ping_logs WHERE ip_address = ?", (ip_clean,))
+        deleted_count = cursor.rowcount
+        conn.commit()
+        return deleted_count

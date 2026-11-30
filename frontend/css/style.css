@@ -78,6 +78,10 @@
     background-color: #ffffff;
 }
 
+[data-theme="light"] .sidebar {
+    background: rgba(255, 255, 255, 0.92);
+}
+
 [data-theme="light"] .nav-item:hover {
     background: rgba(0, 0, 0, 0.05);
 }
@@ -132,7 +136,7 @@ h5 {
 }
 
 /* ==========================================================================
-   Atmospheric Glow (Irregular Polygon with Specific Opacities)
+   Atmospheric Glow (Pre-Softened Multi-Lobe Gradient with GPU Layer Caching)
    ========================================================================== */
 .atmospheric-glow {
     position: fixed;
@@ -140,46 +144,50 @@ h5 {
     left: 0;
     width: 100vw;
     height: 100vh;
-    z-index: -1;
+    z-index: -2;
     overflow: hidden;
-    background-color: var(--color-bg-main);
-    filter: blur();
-    -webkit-filter: blur(80px);
+    background-color: transparent;
+    pointer-events: none;
 }
-
 
 .atmospheric-glow::before {
     content: '';
     position: absolute;
-    width: 1200px;
-    height: 900px;
-    top: 0%;
-    left: 15%;
+    width: 1300px;
+    height: 1000px;
+    top: -10%;
+    left: 10%;
 
-    /* The specific gradient: 100% white -> 70% pink -> 20% pink -> transparent */
-    background: radial-gradient(circle at 40% 40%,
-            rgba(255, 255, 255, 0.9) 0%,
-            rgba(234, 123, 148, 0.5) 15%,
-            rgba(234, 123, 148, 0.1) 45%,
-            transparent 80%);
+    /* High-contrast luminous white-to-rose core with baked soft falloff */
+    background:
+        radial-gradient(ellipse 34% 30% at 38% 36%,
+            rgba(255, 255, 255, 0.78) 0%,
+            rgba(234, 123, 148, 0.56) 24%,
+            rgba(214, 72, 108, 0.22) 50%,
+            transparent 76%),
+        radial-gradient(ellipse 38% 34% at 62% 52%,
+            rgba(234, 123, 148, 0.38) 0%,
+            rgba(195, 58, 94, 0.14) 48%,
+            transparent 76%),
+        radial-gradient(ellipse 30% 28% at 28% 64%,
+            rgba(234, 123, 148, 0.26) 0%,
+            transparent 72%);
 
-    /* Drawing literal plot points for an irregular polygon */
-    clip-path: polygon(20% 20%, 55% 5%, 60% 74%, 20% 80%, 85% 45%, 70% 90%, 20% 85%, 0% 55%);
-
+    will-change: transform;
     animation: shiftingPolygon 15s infinite alternate ease-in-out;
 }
 
 @keyframes shiftingPolygon {
     0% {
-        transform: translate(0, 0) scale(1) rotate(0deg);
+        transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
     }
 
     50% {
-        transform: translate(8%, 10%) scale(1.1) rotate(15deg);
+        transform: translate3d(8%, 10%, 0) scale(1.1) rotate(15deg);
     }
 
     100% {
-        transform: translate(-10%, -8%) scale(0.95) rotate(-10deg);
+        transform: translate3d(-10%, -8%, 0) scale(0.95) rotate(-10deg);
     }
 }
 
@@ -274,9 +282,7 @@ h5 {
     width: 280px;
     /* Fallback width */
     width: var(--sidebar-width, 280px);
-    background: transparent;
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(8, 9, 12, 0.84);
     border-right: 1px solid var(--color-pink);
     padding: 24px 16px;
     display: flex;
@@ -493,6 +499,7 @@ h5 {
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     padding: 24px;
+    scroll-margin-top: 84px;
 }
 
 .panel-header {
@@ -853,7 +860,7 @@ h5 {
    Phase 11: Figma Glassmorphism Buttons, Device Color Coding & Map HUD
    ========================================================================== */
 
-/* Glowing Glass Button (Adapted from Figma Donut Sticker) */
+/* Glowing Glass Button (GPU-Friendly Translucent Surface) */
 .btn-glass {
     display: inline-flex;
     align-items: center;
@@ -865,13 +872,10 @@ h5 {
     font-weight: 600;
     letter-spacing: 0.3px;
     color: var(--color-text-primary);
-    background: rgba(217, 217, 217, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.5);
-    box-shadow: 0px 1.6px 15px rgba(255, 255, 255, 0.28);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(25, 27, 33, 0.72) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    box-shadow: 0 2px 12px rgba(255, 255, 255, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.25);
     border-radius: 6px;
-    cursor: pointer;
     transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 }
 
@@ -938,6 +942,36 @@ h5 {
     border-color: var(--color-pink);
     background: rgba(234, 123, 148, 0.16);
     box-shadow: 0px 2px 20px rgba(234, 123, 148, 0.52);
+}
+
+/* Teal Quick-Test Preset Pill Button */
+.btn-glass-teal {
+    padding: 6px 11px;
+    font-size: 11px;
+    color: #5EEAD4;
+    background: rgba(20, 184, 166, 0.1);
+    border-color: rgba(45, 212, 191, 0.42);
+    box-shadow: 0 1px 10px rgba(45, 212, 191, 0.14), inset 0 1px 0 rgba(94, 234, 212, 0.18);
+}
+
+.btn-glass-teal:hover:not(:disabled) {
+    color: #CCFBF1;
+    background: rgba(20, 184, 166, 0.22);
+    border-color: #2DD4BF;
+    box-shadow: 0 2px 16px rgba(45, 212, 191, 0.34);
+}
+
+[data-theme="light"] .btn-glass-teal {
+    color: #0F766E;
+    background: rgba(13, 148, 136, 0.1);
+    border-color: rgba(13, 148, 136, 0.45);
+    box-shadow: none;
+}
+
+[data-theme="light"] .btn-glass-teal:hover:not(:disabled) {
+    color: #115E59;
+    background: rgba(13, 148, 136, 0.18);
+    border-color: #0D9488;
 }
 
 /* Clear History: Warm Sunset Amber Glass (distinct from Factory Reset) */
@@ -1100,8 +1134,11 @@ h5 {
 /* Pinned 3D Router Label */
 .router-pin-marker {
     position: absolute;
+    top: 0;
+    left: 0;
     z-index: 12;
     transform: translate(-50%, -100%);
+    will-change: transform;
     pointer-events: none;
     display: flex;
     flex-direction: column;
@@ -1233,29 +1270,24 @@ h5 {
 /* ==========================================
    Brutalist Bell-Curve Scroll Progress Marker
    ========================================== */
+html,
+body,
+.app-container,
+.main-content {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
 ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-}
-
-::-webkit-scrollbar-track {
-    background: #08090C;
-}
-
-::-webkit-scrollbar-thumb {
-    background: rgba(234, 123, 148, 0.32);
-    border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: rgba(234, 123, 148, 0.6);
+    display: none;
+    width: 0;
+    height: 0;
 }
 
 .scroll-bell-marker {
     position: fixed;
     top: 0;
-    right: 6px;
-    /* Sits flush against the 6px scrollbar */
+    right: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1292,9 +1324,7 @@ h5 {
     min-width: 48px;
     padding: 4px 10px;
     border-radius: 999px;
-    background: rgba(12, 13, 18, 0.9);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: rgba(12, 13, 18, 0.94);
     border: 1px solid rgba(255, 209, 220, 0.78);
     box-shadow: 0 0 16px rgba(234, 123, 148, 0.5),
         inset 0 1px 0 rgba(255, 255, 255, 0.3);
@@ -1310,42 +1340,6 @@ h5 {
 
 .scroll-bell-marker.is-visible .scroll-bell-pill {
     transform: translateX(0);
-}
-
-/* ==========================================
-   Brutalist Bell-Curve Scroll Progress Marker
-   ========================================== */
-html,
-body,
-.app-container,
-.main-content {
-    scrollbar-width: none;
-    /* Firefox */
-    -ms-overflow-style: none;
-    /* Legacy Edge */
-}
-
-::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-}
-
-.scroll-bell-marker {
-    position: fixed;
-    top: 0;
-    right: 0;
-    /* Sits completely flush against the right screen edge */
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    pointer-events: none;
-    user-select: none;
-    z-index: 950;
-    opacity: 0;
-    transform-origin: right center;
-    transition: opacity 0.28s ease;
-    will-change: transform, opacity;
 }
 
 /* ==========================================
@@ -1507,6 +1501,73 @@ body,
 /* ==========================================
    Phase C: Traceroute Timeline & 3D Inspector
    ========================================== */
+.traceroute-header-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+    margin-bottom: 16px;
+}
+
+.traceroute-presets-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.preset-group-label {
+    font-size: 10.5px;
+    letter-spacing: 0.6px;
+    color: #2DD4BF;
+    opacity: 0.85;
+    margin-right: 2px;
+}
+
+[data-theme="light"] .preset-group-label {
+    color: #0F766E;
+}
+
+.traceroute-summary-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    margin-bottom: 14px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.traceroute-close-btn {
+    background: transparent;
+    border: none;
+    color: var(--color-text-secondary);
+    font-size: 20px;
+    line-height: 1;
+    padding: 2px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+}
+
+.traceroute-close-btn:hover {
+    color: var(--color-pink);
+    background: rgba(255, 255, 255, 0.07);
+}
+
+.traceroute-empty-state {
+    text-align: center;
+    padding: 24px;
+    font-size: 12.5px;
+    font-style: italic;
+    color: var(--color-text-secondary);
+    opacity: 0.8;
+}
+
 .traceroute-timeline {
     display: flex;
     flex-direction: column;
@@ -1564,9 +1625,34 @@ body,
     justify-content: space-between;
     align-items: flex-start;
     gap: 10px;
-    padding-bottom: 10px;
+    padding-bottom: 12px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    margin-bottom: 10px;
+    margin-bottom: 12px;
+}
+
+.map-inspector-title-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.map-inspector-close {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: var(--color-text-secondary);
+    font-size: 22px;
+    line-height: 1;
+    padding: 0 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+}
+
+.map-inspector-close:hover {
+    color: var(--color-pink);
+    background: rgba(255, 255, 255, 0.07);
 }
 
 .map-inspector-meta {
@@ -1597,4 +1683,280 @@ body,
     justify-content: center;
     font-size: 11.5px;
     padding: 7px 10px;
+}
+
+/* ==========================================
+   Host Stats Gateway Badge, Row Delete & Scoped Confirm
+   ========================================== */
+.stats-ip-cell {
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.data-table td.stats-ip-cell--gateway {
+    padding-top: 7px;
+    padding-bottom: 11px;
+}
+
+.stats-ip-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+}
+
+.stats-gw-badge {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--font-data);
+    font-size: 8.5px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: 0.6px;
+    color: var(--color-pink);
+    background: rgba(234, 123, 148, 0.14);
+    border: 1px solid rgba(234, 123, 148, 0.4);
+}
+
+.stats-row-delete-btn {
+    background: transparent;
+    border: none;
+    color: var(--color-text-secondary);
+    font-size: 17px;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.stats-row-delete-btn:hover {
+    opacity: 1;
+    color: #FF6B8B;
+    background: rgba(255, 77, 109, 0.14);
+}
+
+.inventory-delete-btn {
+    margin-left: 4px;
+    color: var(--color-text-secondary);
+}
+
+.inventory-delete-btn:hover {
+    border-color: rgba(255, 77, 109, 0.55);
+    color: #FF6B8B;
+}
+
+.scoped-confirm-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(8, 9, 12, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: fadeIn 0.18s ease;
+}
+
+[data-theme="light"] .scoped-confirm-overlay {
+    background: rgba(244, 245, 248, 0.84);
+}
+
+.scoped-confirm-card {
+    width: 100%;
+    max-width: 320px;
+    padding: 20px;
+    border-radius: 12px;
+    text-align: center;
+    background: var(--color-bg-card);
+    border: 1px solid rgba(255, 77, 109, 0.42);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+.scoped-confirm-icon {
+    width: 36px;
+    height: 36px;
+    margin: 0 auto 10px auto;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #FF6B8B;
+    background: rgba(255, 77, 109, 0.14);
+    border: 1px solid rgba(255, 77, 109, 0.35);
+}
+
+/* ==========================================================================
+   Step 1: Map Top-Left HUD Stack & Live / All Filter Controls
+   ========================================================================== */
+.map-hud-top-left {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.map-hud-top-left .map-hud-banner {
+    position: static;
+}
+
+.map-hud-filter-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    background: rgba(18, 19, 25, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-radius: 8px;
+}
+
+.map-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-data);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.map-filter-btn:hover {
+    color: var(--color-text-primary);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.map-filter-btn.active {
+    color: var(--color-text-primary);
+    background: rgba(234, 123, 148, 0.16);
+    border-color: rgba(234, 123, 148, 0.48);
+}
+
+.filter-dot.live {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-online);
+    box-shadow: 0 0 7px var(--color-online);
+}
+
+.map-threshold-pill {
+    padding: 3px 8px;
+    margin-left: 2px;
+    border-radius: 5px;
+    font-size: 10px;
+    color: #FFB347;
+    background: rgba(255, 179, 71, 0.12);
+    border: 1px solid rgba(255, 179, 71, 0.35);
+    white-space: nowrap;
+}
+
+[data-theme="light"] .map-hud-filter-bar {
+    background: rgba(255, 255, 255, 0.86);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+/* ==========================================================================
+   Step 2: 3-State Lifecycle Badges & Semi-Donut Sticker
+   ========================================================================== */
+:root {
+    --color-unreachable: #FFB347;
+}
+
+.badge-unreachable {
+    background: rgba(255, 179, 71, 0.12);
+    color: #FFB347;
+    border: 1px solid rgba(255, 179, 71, 0.4);
+}
+
+.offline-label {
+    left: 50%;
+    top: 30%;
+}
+
+.donut-legend {
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Step 3: Host Performance Statistics Layout & Column Fit
+   ========================================================================== */
+.reports-grid {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    align-items: stretch;
+}
+
+.reports-charts-col {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+}
+
+.host-stats-panel {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.host-stats-scroll {
+    flex: 1;
+    max-height: 510px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.host-stats-table {
+    width: 100%;
+    table-layout: fixed;
+}
+
+.host-stats-table th,
+.host-stats-table td {
+    padding: 11px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.host-stats-table th:last-child,
+.host-stats-table td:last-child {
+    padding-left: 2px;
+    padding-right: 4px;
+    text-align: right;
+    overflow: visible;
+}
+
+.stats-gw-badge {
+    margin-left: 5px;
+    padding: 1px 5px;
+    font-size: 9px;
+}
+
+@media (max-width: 1180px) {
+    .reports-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .host-stats-scroll {
+        max-height: 380px;
+    }
 }

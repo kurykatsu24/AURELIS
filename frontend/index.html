@@ -19,7 +19,6 @@
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
     <!-- Three.js 3D Engine & Tweening for Isometric Animations -->
@@ -31,9 +30,10 @@
     <!-- Atmospheric animated background glow -->
     <div class="atmospheric-glow"></div>
 
-    <!-- Interactive Dithered Flow Path (Background) & Cursor Glow (Foreground) -->
-    <canvas id="aurelis-dither-canvas" aria-hidden="true"></canvas>
+    <!-- Micro Cross-Stitch Dither Spotlight (Background) & Vector Cursor Glow (Foreground) -->
+    <canvas id="aurelis-dither-layer" aria-hidden="true"></canvas>
     <div id="aurelis-cursor-glow" aria-hidden="true">
+        <span class="cursor-halo" aria-hidden="true"></span>
         <svg width="24" height="26" viewBox="0 0 24 26" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M2 2L2 20.5L6.8 16.1L10.1 23.3L13.1 22.0L9.8 14.8L16.3 14.8L2 2Z" fill="var(--cursor-fill)"
                 stroke="var(--cursor-stroke)" stroke-width="0.8" stroke-linejoin="round" />
@@ -192,6 +192,7 @@
                     <div class="combined-right-column">
 
                         <!-- Semi-Donut Device Status -->
+                        <!-- Semi-Donut Device Status -->
                         <div class="panel status-panel">
                             <div class="panel-header">
                                 <h3 class="panel-title">Device Status</h3>
@@ -202,11 +203,11 @@
                                 <!-- Floating Data Labels (Updated via JS) -->
                                 <div class="donut-label reachable-label">
                                     <span class="donut-label-value" id="donut-val-reachable">0</span>
-                                    <span class="donut-label-sub">devices</span>
+                                    <span class="donut-label-sub">reachable</span>
                                 </div>
                                 <div class="donut-label unreachable-label">
                                     <span class="donut-label-value" id="donut-val-unreachable">0</span>
-                                    <span class="donut-label-sub">devices</span>
+                                    <span class="donut-label-sub">unreachable</span>
                                 </div>
                             </div>
                             <div class="donut-legend">
@@ -214,7 +215,7 @@
                                     <span class="legend-dot" style="background: var(--color-online);"></span> Reachable
                                 </div>
                                 <div class="legend-item">
-                                    <span class="legend-dot" style="background: var(--color-offline);"></span>
+                                    <span class="legend-dot" style="background: var(--color-unreachable);"></span>
                                     Unreachable
                                 </div>
                             </div>
@@ -271,7 +272,8 @@
                 <header class="page-header">
                     <div>
                         <h2 class="page-title">Device Inventory</h2>
-                        <p class="page-description">Complete list of discovered network devices and hardware profiles.
+                        <p class="page-description">Complete persistent register of discovered network devices and
+                            hardware profiles.
                         </p>
                     </div>
                 </header>
@@ -285,11 +287,14 @@
                                     <th>MAC Address</th>
                                     <th>Timestamp</th>
                                     <th>Status</th>
-                                    <th style="text-align: right;">Verify</th>
+                                    <th style="text-align: right;">Actions</th>
                                 </tr>
                             </thead>
                             <tbody id="full-inventory-body">
-                                <!-- Populated dynamically by main.js with all devices -->
+                                <tr>
+                                    <td colspan="6" style="text-align:center; opacity:0.5;">No devices discovered yet.
+                                        Run a network scan to populate inventory.</td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -416,30 +421,41 @@
 
                 <!-- Hop-by-Hop Traceroute Panel -->
                 <div class="panel" style="margin-top: 24px;">
-                    <div class="panel-header" style="margin-bottom: 14px;">
+                    <div class="traceroute-header-bar">
                         <div>
-                            <h3 class="panel-title">Hop-by-Hop Route Tracer</h3>
-                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 4px 0 0 0;">
+                            <h3 class="panel-title" style="margin-bottom: 6px;">Hop-by-Hop Route Tracer</h3>
+                            <p style="font-size: 12px; color: var(--color-text-secondary); margin: 0;">
                                 Trace every Layer 3 router hop and transit latency between this host and any LAN or WAN
                                 destination.
                             </p>
                         </div>
-                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                            <button type="button" class="btn-glass traceroute-preset" data-target="gateway"
-                                style="padding: 5px 10px; font-size: 11px;">Gateway</button>
-                            <button type="button" class="btn-glass traceroute-preset" data-target="1.1.1.1"
-                                style="padding: 5px 10px; font-size: 11px;">1.1.1.1 (Cloudflare)</button>
-                            <button type="button" class="btn-glass traceroute-preset" data-target="8.8.8.8"
-                                style="padding: 5px 10px; font-size: 11px;">8.8.8.8 (Google DNS)</button>
+                        <div class="traceroute-presets-bar">
+                            <span class="preset-group-label font-mono">QUICK TEST:</span>
+                            <button type="button" class="btn-glass btn-glass-teal traceroute-preset"
+                                data-target="gateway">Gateway</button>
+                            <button type="button" class="btn-glass btn-glass-teal traceroute-preset"
+                                data-target="1.1.1.1">1.1.1.1 (Cloudflare)</button>
+                            <button type="button" class="btn-glass btn-glass-teal traceroute-preset"
+                                data-target="8.8.8.8">8.8.8.8 (Google DNS)</button>
                         </div>
                     </div>
 
                     <form id="traceroute-form"
-                        style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px;">
-                        <input type="text" id="traceroute-target-input" class="form-input font-mono"
-                            placeholder="Enter IP or domain (e.g., 8.8.8.8 or 192.168.86.1)"
-                            style="flex: 1; min-width: 240px;" required>
-                        <select id="traceroute-hops-select" class="form-input font-mono" style="width: 150px;">
+                        style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 16px;">
+                        <div class="ip-selector-wrap" style="flex: 1; min-width: 240px;">
+                            <input type="text" id="traceroute-target-input" autocomplete="off"
+                                placeholder="Select or enter IP / domain (e.g., 8.8.8.8 or 192.168.86.1)"
+                                class="panel-select"
+                                style="width: 100%; padding: 10px 38px 10px 14px; background: var(--color-bg-main); border: 1px solid rgba(255,255,255,0.1); color: inherit; font-family: var(--font-mono);"
+                                required>
+                            <button type="button" class="ip-selector-toggle" data-for="traceroute-target-input"
+                                aria-label="Show discovered devices">
+                                <i data-lucide="chevron-down" style="width: 15px; height: 15px;"></i>
+                            </button>
+                            <div class="ip-dropdown-menu" id="traceroute-ip-dropdown"></div>
+                        </div>
+                        <select id="traceroute-hops-select" class="panel-select"
+                            style="width: auto; min-width: 170px; padding: 10px 14px;">
                             <option value="10">Max 10 Hops</option>
                             <option value="15" selected>Max 15 Hops</option>
                             <option value="25">Max 25 Hops</option>
@@ -449,17 +465,19 @@
                         </button>
                     </form>
 
-                    <div id="traceroute-summary-bar"
-                        style="display: none; gap: 18px; flex-wrap: wrap; font-size: 12px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
-                        <span>TARGET: <strong id="tr-meta-target" class="font-mono">--</strong></span>
-                        <span>RESOLVED: <strong id="tr-meta-ip" class="font-mono">--</strong></span>
-                        <span>TOTAL HOPS: <strong id="tr-meta-hops" class="font-mono">0</strong></span>
-                        <span>STATUS: <strong id="tr-meta-status" class="font-mono">--</strong></span>
+                    <div id="traceroute-summary-bar" class="traceroute-summary-bar" style="display: none;">
+                        <div style="display: flex; gap: 18px; flex-wrap: wrap; align-items: center;">
+                            <span>TARGET: <strong id="tr-meta-target" class="font-mono">--</strong></span>
+                            <span>RESOLVED: <strong id="tr-meta-ip" class="font-mono">--</strong></span>
+                            <span>TOTAL HOPS: <strong id="tr-meta-hops" class="font-mono">0</strong></span>
+                            <span>STATUS: <strong id="tr-meta-status" class="font-mono">--</strong></span>
+                        </div>
+                        <button type="button" id="close-traceroute-btn" class="traceroute-close-btn"
+                            title="Clear route trace" aria-label="Clear route trace">&times;</button>
                     </div>
 
                     <div id="traceroute-timeline" class="traceroute-timeline">
-                        <div
-                            style="text-align: center; padding: 24px; font-size: 12.5px; color: var(--color-text-secondary);">
+                        <div class="traceroute-empty-state">
                             Enter a destination IP or domain above to map its hop-by-hop transit path.
                         </div>
                     </div>
@@ -475,14 +493,28 @@
                     </div>
                 </header>
                 <div class="panel chart-panel map-panel">
-                    <!-- Top-Left Router Connection Banner -->
-                    <div class="map-hud-banner" id="map-gateway-banner">
-                        <span class="map-hud-dot"></span>
-                        <span>All nodes connected to Router: <strong id="map-router-name">Detecting...</strong> <span
-                                id="map-router-ip" class="font-mono" style="opacity: 0.7;"></span></span>
-                        <button id="edit-router-btn" class="map-hud-edit-btn" title="Rename Router / Gateway">
-                            <i data-lucide="pencil" style="width: 12px; height: 12px;"></i>
-                        </button>
+                    <!-- Top-Left Router Banner & Live / All Filter Controls -->
+                    <div class="map-hud-top-left">
+                        <div class="map-hud-banner" id="map-gateway-banner">
+                            <span class="map-hud-dot"></span>
+                            <span>Router: <strong id="map-router-name">Detecting...</strong> <span id="map-router-ip"
+                                    class="font-mono" style="opacity: 0.7;"></span></span>
+                            <button id="edit-router-btn" class="map-hud-edit-btn" title="Rename Router / Gateway">
+                                <i data-lucide="pencil" style="width: 12px; height: 12px;"></i>
+                            </button>
+                        </div>
+
+                        <div class="map-hud-filter-bar" role="group" aria-label="Topology Node Filter">
+                            <button type="button" id="map-filter-live" class="map-filter-btn active"
+                                data-map-filter="live">
+                                <span class="filter-dot live"></span> Live (<span id="map-count-live">0</span>)
+                            </button>
+                            <button type="button" id="map-filter-all" class="map-filter-btn" data-map-filter="all">
+                                All (<span id="map-count-all">0</span>)
+                            </button>
+                            <span id="map-threshold-badge" class="map-threshold-pill font-mono"
+                                style="display: none;"></span>
+                        </div>
                     </div>
 
                     <!-- Top-Right Device Color-Coding Legend -->
@@ -523,13 +555,13 @@
                     <!-- 3D Topology Click-to-Inspect Quick Actions Card -->
                     <div id="map-node-inspector" class="map-inspector-card" style="display: none;">
                         <div class="map-inspector-header">
-                            <div>
+                            <div class="map-inspector-title-group">
                                 <span id="inspector-badge" class="badge badge-online"
-                                    style="font-size: 10px; margin-bottom: 4px;">DEVICE</span>
+                                    style="font-size: 10px;">DEVICE</span>
                                 <h4 id="inspector-title" style="margin: 0; font-size: 15px;">Unknown Host</h4>
                             </div>
-                            <button type="button" id="close-inspector-btn" class="btn-glass"
-                                style="padding: 4px 8px; font-size: 11px;">&times;</button>
+                            <button type="button" id="close-inspector-btn" class="map-inspector-close"
+                                aria-label="Close device inspector">&times;</button>
                         </div>
 
                         <div class="map-inspector-meta font-mono">
@@ -637,9 +669,9 @@
                     </div>
                 </header>
 
-                <div class="dashboard-grid">
+                <div class="dashboard-grid reports-grid">
                     <!-- Charts Column -->
-                    <div style="grid-column: 1 / 2; display: flex; flex-direction: column; gap: 24px;">
+                    <div class="reports-charts-col">
                         <div class="panel">
                             <div
                                 style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 16px;">
@@ -662,28 +694,59 @@
                     </div>
 
                     <!-- Statistics Data Table Column -->
-                    <div class="panel" style="grid-column: 2 / 3;">
+                    <div class="panel host-stats-panel" id="host-stats-panel">
                         <h3 class="panel-title" style="margin-bottom: 4px;">Host Performance Statistics</h3>
                         <p style="font-size: 11px; color: var(--color-text-secondary); margin-bottom: 16px;">All-time
                             historical averages across manual and automated diagnostics. Click a row to view its
                             timeline.</p>
-                        <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
-                            <table class="data-table">
+                        <div class="table-responsive host-stats-scroll">
+                            <table class="data-table host-stats-table">
+                                <colgroup>
+                                    <col style="width: 37%;">
+                                    <col style="width: 19%;">
+                                    <col style="width: 19%;">
+                                    <col style="width: 16%;">
+                                    <col style="width: 9%;">
+                                </colgroup>
                                 <thead>
                                     <tr>
                                         <th>Target IP</th>
-                                        <th>Avg Latency</th>
-                                        <th>Max Latency</th>
-                                        <th>Loss</th>
+                                        <th title="Average Latency">Avg</th>
+                                        <th title="Maximum Latency">Max</th>
+                                        <th title="Packet Loss">Loss</th>
+                                        <th style="text-align: right;"></th>
                                     </tr>
                                 </thead>
                                 <tbody id="statistics-table-body">
                                     <tr>
-                                        <td colspan="4" style="text-align:center; opacity:0.5;">Awaiting diagnostic
+                                        <td colspan="5" style="text-align:center; opacity:0.5;">Awaiting diagnostic
                                             data...</td>
                                     </tr>
                                 </tbody>
                             </table>
+                        </div>
+
+                        <!-- Scoped Inline Confirmation Overlay (Host Performance Statistics Only) -->
+                        <div id="stats-delete-confirm" class="scoped-confirm-overlay" style="display: none;">
+                            <div class="scoped-confirm-card">
+                                <div class="scoped-confirm-icon">
+                                    <i data-lucide="trash-2" style="width: 18px; height: 18px;"></i>
+                                </div>
+                                <h4 style="margin: 0 0 6px 0; font-size: 14px;">Remove Target Statistics?</h4>
+                                <p
+                                    style="font-size: 12px; color: var(--color-text-secondary); margin: 0 0 16px 0; line-height: 1.5;">
+                                    Delete <strong id="stats-delete-target-ip" class="font-mono"
+                                        style="color: var(--color-text-primary);">--</strong> from Host Performance
+                                    Statistics and its linked entries in Recent Ping Diagnostics?
+                                </p>
+                                <div style="display: flex; justify-content: center; gap: 10px;">
+                                    <button type="button" id="cancel-stats-delete-btn" class="btn-glass"
+                                        style="padding: 7px 14px;">Cancel</button>
+                                    <button type="button" id="confirm-stats-delete-btn"
+                                        class="btn-glass btn-glass-critical" style="padding: 7px 14px;">Delete
+                                        Host</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -863,6 +926,16 @@
                             <select id="setting-theme" class="panel-select" style="width: 100%; padding: 10px;">
                                 <option value="dark">Tech Noir (Dark Mode)</option>
                                 <option value="light">Luxury Light (Light Mode)</option>
+                            </select>
+                        </div>
+                        <div style="margin-bottom: 8px;">
+                            <label
+                                style="display: block; margin-bottom: 8px; font-size: 13px; color: var(--color-text-secondary);">Ambient
+                                &amp; Crosshair FX</label>
+                            <select id="setting-fx" class="panel-select" style="width: 100%; padding: 10px;">
+                                <option value="full">Full FX (Crosshair Dither + Ambient Glow)</option>
+                                <option value="reduced">Balanced (Static Ambient Glow Only)</option>
+                                <option value="off">Performance Mode (Disable Background FX)</option>
                             </select>
                         </div>
                     </div>

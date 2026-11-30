@@ -8,15 +8,23 @@ import subprocess
 import platform
 import ipaddress
 import re
+import time
+import threading
 import concurrent.futures
-import subprocess
-import platform
-import re
 from backend.feature_modules.device_classifier import classify_device
 from backend.database.db import get_device_registry_map, upsert_device_registry
 
 # Concurrency limit for ping sweeps. Easily adjustable if network bandwidth allows.
-MAX_CONCURRENT_PINGS = 16
+MAX_CONCURRENT_PINGS = 48
+
+_NET_INFO_TTL_SECONDS = 20.0
+_net_info_lock = threading.Lock()
+_net_info_cache = {"data": None, "timestamp": 0.0}
+
+_HOSTNAME_CACHE_TTL = 300.0
+_HOSTNAME_MISS_TTL = 60.0
+_hostname_cache_lock = threading.Lock()
+_hostname_cache = {}
 
 def get_default_gateway_ip():
     """Extracts the exact OS default gateway IPv4 address from the routing table."""
@@ -75,6 +83,23 @@ def get_local_network_info():
         "gateway_ip": gateway_ip
     }
 
+
+def get_cached_network_info(ttl=_NET_INFO_TTL_SECONDS):
+    """
+    Returns cached local network configuration within the TTL window so frequent
+    1-second polling requests do not spawn OS routing subprocesses every second.
+    """
+    now = time.monotonic()
+    with _net_info_lock:
+        if _net_info_cache["data"] is not None and (now - _net_info_cache["timestamp"]) < ttl:
+            return dict(_net_info_cache["data"])
+
+    info = get_local_network_info()
+    with _net_info_lock:
+        _net_info_cache["data"] = dict(info)
+        _net_info_cache["timestamp"] = time.monotonic()
+    return info
+
 def get_arp_table():
     """
     Retrieves the OS ARP table cache to map IPs to MAC addresses.
@@ -103,39 +128,66 @@ def get_arp_table():
         
     return arp_entries
 
-def resolve_hostname(ip_str):
-    """
-    Attempts to resolve an IP address via Reverse DNS, falling back to NetBIOS on Windows.
-    """
-    old_timeout = socket.getdefaulttimeout()
+def _rdns_lookup(ip_str):
     try:
-        socket.setdefaulttimeout(0.5)
         hostname = socket.gethostbyaddr(ip_str)[0].split('.')[0]
         if hostname and hostname != ip_str:
             return hostname
     except Exception:
         pass
-    finally:
-        socket.setdefaulttimeout(old_timeout)
+    return None
 
-    # Fallback: Fast NetBIOS name query on Windows
-    if platform.system().lower() == "windows":
-        try:
-            res = subprocess.run(
-                ["nbtstat", "-A", ip_str],
-                capture_output=True, text=True, timeout=0.6
-            )
-            for line in res.stdout.splitlines():
-                if "<00>" in line and "UNIQUE" in line:
-                    nb_name = line.split()[0].strip()
-                    if nb_name and nb_name != ip_str:
-                        return nb_name
-        except Exception:
-            pass
+
+def _netbios_lookup(ip_str):
+    if platform.system().lower() != "windows":
+        return None
+    try:
+        res = subprocess.run(
+            ["nbtstat", "-A", ip_str],
+            capture_output=True, text=True, timeout=0.6
+        )
+        for line in res.stdout.splitlines():
+            if "<00>" in line and "UNIQUE" in line:
+                nb_name = line.split()[0].strip()
+                if nb_name and nb_name != ip_str:
+                    return nb_name
+    except Exception:
+        pass
+    return None
+
+
+def resolve_hostname(ip_str):
+    """
+    Attempts to resolve an IP address via Reverse DNS and Windows NetBIOS concurrently,
+    bounded by concurrent.futures.wait(..., timeout=0.8) so stalled lookups never block.
+    """
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+    try:
+        f_rdns = executor.submit(_rdns_lookup, ip_str)
+        futures = [f_rdns]
+        f_nb = None
+        if platform.system().lower() == "windows":
+            f_nb = executor.submit(_netbios_lookup, ip_str)
+            futures.append(f_nb)
+
+        done, _ = concurrent.futures.wait(futures, timeout=0.8)
+        if f_rdns in done:
+            name = f_rdns.result()
+            if name:
+                return name
+        if f_nb and f_nb in done:
+            name = f_nb.result()
+            if name:
+                return name
+    except Exception:
+        pass
+    finally:
+        executor.shutdown(wait=False)
 
     return "Unknown"
 
-def discover_devices(timeout=1):
+
+def discover_devices(timeout=0.25):
     """
     Identifies reachable devices within the authorized local network.
     """
@@ -152,7 +204,7 @@ def discover_devices(timeout=1):
     sys_platform = platform.system().lower()
     
     if sys_platform == "windows":
-        param, timeout_param, timeout_val = "-n", "-w", str(int(timeout * 1000))
+        param, timeout_param, timeout_val = "-n", "-w", str(max(1, int(timeout * 1000)))
     elif sys_platform == "darwin": # macOS
         param, timeout_param, timeout_val = "-c", "-t", str(timeout)
     else: # Linux
@@ -173,60 +225,123 @@ def discover_devices(timeout=1):
         executor.map(ping_host, (str(ip) for ip in network.hosts()))
 
     arp_table = get_arp_table()
-    discovered_devices = []
-
     by_mac, by_hostname = get_device_registry_map()
 
-    def process_device(ip_mac_tuple):
-        """Helper to resolve hostnames, apply user registry aliases, and classify devices."""
-        ip_str, mac = ip_mac_tuple
+    valid_entries = []
+    for ip_str, mac in arp_table.items():
         try:
             ip_obj = ipaddress.ip_address(ip_str)
             if ip_obj in network and ip_obj != network.network_address and ip_obj != network.broadcast_address:
-                resolved_name = resolve_hostname(ip_str)
-                reg = by_mac.get(mac.lower())
-
-                # Randomized MAC hostname carry-over if device re-randomized its MAC
-                if not reg and resolved_name != "Unknown" and resolved_name.lower() in by_hostname:
-                    inherited = by_hostname[resolved_name.lower()]
-                    upsert_device_registry(
-                        mac_address=mac,
-                        custom_name=inherited.get("custom_name"),
-                        device_type=inherited.get("device_type"),
-                        is_trusted=bool(inherited.get("is_trusted")),
-                        last_hostname=resolved_name
-                    )
-                    reg = inherited
-
-                custom_name = reg.get("custom_name") if reg else None
-                override_type = reg.get("device_type") if reg else None
-                is_trusted = bool(reg.get("is_trusted")) if reg else False
-
-                display_name = custom_name if custom_name else resolved_name
-                meta = classify_device(mac, resolved_name, custom_name, override_type)
-
-                return {
-                    "ip_address": ip_str,
-                    "mac_address": mac,
-                    "hostname": display_name,
-                    "raw_hostname": resolved_name,
-                    "custom_name": custom_name,
-                    "device_type": meta["device_type"],
-                    "vendor": meta["vendor"],
-                    "is_randomized": meta["is_randomized"],
-                    "is_trusted": is_trusted,
-                    "status": "reachable"
-                }
+                valid_entries.append((ip_str, mac))
         except ValueError:
-            pass
-        return None
+            continue
 
-    # Execute Reverse DNS lookups concurrently to prevent the daemon from freezing
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_PINGS) as executor:
-        results = executor.map(process_device, arp_table.items())
-        
-    for device in results:
-        if device: # If the device was successfully parsed and belongs to the subnet
-            discovered_devices.append(device)
+    now = time.monotonic()
+    resolved_hostnames = {}
+    needs_lookup = []
+
+    with _hostname_cache_lock:
+        for ip_str, mac in valid_entries:
+            mac_lower = mac.lower()
+            cache_key = (ip_str, mac_lower)
+            cached = _hostname_cache.get(cache_key)
+            if cached:
+                cached_name, cached_ts = cached
+                ttl = _HOSTNAME_CACHE_TTL if cached_name != "Unknown" else _HOSTNAME_MISS_TTL
+                if (now - cached_ts) < ttl:
+                    resolved_hostnames[cache_key] = cached_name
+                    continue
+
+            reg = by_mac.get(mac_lower)
+            if reg and reg.get("last_hostname") and reg.get("last_hostname") != "Unknown":
+                reg_host = reg["last_hostname"]
+                _hostname_cache[cache_key] = (reg_host, now)
+                resolved_hostnames[cache_key] = reg_host
+                continue
+
+            needs_lookup.append((ip_str, mac_lower))
+
+    # Batch-resolve all remaining uncached hostnames concurrently within a strict 0.8s ceiling
+    if needs_lookup:
+        is_windows = (sys_platform == "windows")
+        max_workers = min(32, max(1, len(needs_lookup) * (2 if is_windows else 1)))
+        dns_executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+        try:
+            lookup_futures = {}
+            all_futures = []
+            for ip_str, mac_lower in needs_lookup:
+                f_rdns = dns_executor.submit(_rdns_lookup, ip_str)
+                f_nb = dns_executor.submit(_netbios_lookup, ip_str) if is_windows else None
+                lookup_futures[(ip_str, mac_lower)] = (f_rdns, f_nb)
+                all_futures.append(f_rdns)
+                if f_nb:
+                    all_futures.append(f_nb)
+
+            done, _ = concurrent.futures.wait(all_futures, timeout=0.8)
+            finish_ts = time.monotonic()
+
+            with _hostname_cache_lock:
+                for key, (f_rdns, f_nb) in lookup_futures.items():
+                    name = None
+                    if f_rdns in done:
+                        try:
+                            name = f_rdns.result()
+                        except Exception:
+                            name = None
+                    if not name and f_nb and f_nb in done:
+                        try:
+                            name = f_nb.result()
+                        except Exception:
+                            name = None
+                    final_name = name or "Unknown"
+                    _hostname_cache[key] = (final_name, finish_ts)
+                    resolved_hostnames[key] = final_name
+        finally:
+            dns_executor.shutdown(wait=False)
+
+    # Assemble device payloads and defer SQLite registry writes safely to this single thread
+    pending_registry_upserts = []
+    for ip_str, mac in valid_entries:
+        mac_lower = mac.lower()
+        resolved_name = resolved_hostnames.get((ip_str, mac_lower), "Unknown")
+        reg = by_mac.get(mac_lower)
+
+        # Randomized MAC hostname carry-over if device re-randomized its MAC
+        if not reg and resolved_name != "Unknown" and resolved_name.lower() in by_hostname:
+            inherited = by_hostname[resolved_name.lower()]
+            pending_registry_upserts.append({
+                "mac_address": mac,
+                "custom_name": inherited.get("custom_name"),
+                "device_type": inherited.get("device_type"),
+                "is_trusted": bool(inherited.get("is_trusted")),
+                "last_hostname": resolved_name
+            })
+            reg = inherited
+
+        custom_name = reg.get("custom_name") if reg else None
+        override_type = reg.get("device_type") if reg else None
+        is_trusted = bool(reg.get("is_trusted")) if reg else False
+
+        display_name = custom_name if custom_name else resolved_name
+        meta = classify_device(mac, resolved_name, custom_name, override_type)
+
+        discovered_devices.append({
+            "ip_address": ip_str,
+            "mac_address": mac,
+            "hostname": display_name,
+            "raw_hostname": resolved_name,
+            "custom_name": custom_name,
+            "device_type": meta["device_type"],
+            "vendor": meta["vendor"],
+            "is_randomized": meta["is_randomized"],
+            "is_trusted": is_trusted,
+            "status": "reachable"
+        })
+
+    for item in pending_registry_upserts:
+        try:
+            upsert_device_registry(**item)
+        except Exception:
+            pass
 
     return discovered_devices

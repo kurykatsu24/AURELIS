@@ -1,11 +1,14 @@
 // topology3d.js
-// Phase 9: 3D Isometric Network Topology Engine (Three.js)
+// Phase 9 & 12: 3D Isometric Network Topology Engine (Three.js) with Live Filtering & Thresholding
 
 class Topology3D {
     constructor(containerId) {
         this.container = document.getElementById(containerId);
         this.canvas = this.container.querySelector('canvas');
         this.tooltip = document.getElementById('map-tooltip');
+        this.pinMarker = document.getElementById('router-pin-marker');
+        this._lastPinX = null;
+        this._lastPinY = null;
 
         this.scene = null;
         this.camera = null;
@@ -15,7 +18,15 @@ class Topology3D {
 
         this.nodes = [];
         this.links = [];
+        this.rawDevices = [];
         this.hoveredNode = null;
+        this.sharedTextures = { gatewayGlow: null, clientGlow: null };
+        this.sharedGeometries = {};
+
+        // Filtering & Threshold Controls
+        this.filterMode = 'live';      // 'live' (reachable only) | 'all' (reachable + unreachable + offline)
+        this.maxVisibleClients = 24;   // Threshold cap to prevent 3D grid clutter
+        this.viewSize = 120;           // Dynamic orthographic frustum size
 
         // Animation loop control
         this.animationFrameId = null;
@@ -26,6 +37,7 @@ class Topology3D {
             bg: 0x08090C,
             pink: 0xEA7B94,
             online: 0x51A7F8,
+            unreachable: 0xFFB347,
             offline: 0x91636d,
             glass: 0x191b21,
             line: 0x222430
@@ -37,17 +49,13 @@ class Topology3D {
     init() {
         // 1. Scene Setup
         this.scene = new THREE.Scene();
-        // Set transparent background so the CSS radial gradient shows through
         this.scene.background = null;
 
         // 2. Camera Setup (Orthographic for Isometric Look)
-        const aspect = this.container.clientWidth / this.container.clientHeight;
-        const d = 120; // View frustum size
+        const aspect = (this.container.clientWidth || 1) / (this.container.clientHeight || 1);
+        const d = this.viewSize;
         this.camera = new THREE.OrthographicCamera(-d * aspect, d * aspect, d, -d, 1, 1000);
-
-        // Isometric angle positioning
         this.camera.position.set(100, 100, 100);
-        // PAN CAMERA DOWN: Looking at Y = -30 pushes the whole structure UP on the screen
         this.camera.lookAt(0, -40, 0);
 
         // 3. Renderer Setup
@@ -57,9 +65,9 @@ class Topology3D {
             alpha: true
         });
         this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
-        this.renderer.setPixelRatio(window.devicePixelRatio);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-        // 4. Lighting (Atmospheric Tech Noir)
+        // 4. Lighting
         const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
         this.scene.add(ambientLight);
 
@@ -76,17 +84,95 @@ class Topology3D {
         this.container.addEventListener('mousemove', this.onMouseMove.bind(this));
         this.container.addEventListener('mouseleave', this.onMouseLeave.bind(this));
         this.bindNodeClickEvents();
+        this.bindHudFilterControls();
     }
 
-    // --- Geometries & Materials ---
+    bindHudFilterControls() {
+        const filterBtns = document.querySelectorAll('[data-map-filter]');
+        filterBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-map-filter') || 'live';
+                this.setFilterMode(mode);
+            });
+        });
+    }
+
+    setFilterMode(mode) {
+        this.filterMode = mode === 'all' ? 'all' : 'live';
+        document.querySelectorAll('[data-map-filter]').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-map-filter') === this.filterMode);
+        });
+        if (typeof window.closeTopologyInspector === 'function') {
+            window.closeTopologyInspector();
+        }
+        this.buildGraph(this.rawDevices);
+    }
+
+    setThreshold(maxClients) {
+        const parsed = parseInt(maxClients, 10);
+        if (!isNaN(parsed) && parsed > 0) {
+            this.maxVisibleClients = parsed;
+            this.buildGraph(this.rawDevices);
+        }
+    }
+
+    // --- Shared Resource Caches & Geometries ---
+
+    getSharedGlowTexture(kind) {
+        if (this.sharedTextures[kind]) return this.sharedTextures[kind];
+
+        const glowCanvas = document.createElement('canvas');
+        glowCanvas.width = 128;
+        glowCanvas.height = 128;
+        const ctx = glowCanvas.getContext('2d');
+        const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+
+        if (kind === 'gatewayGlow') {
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
+            gradient.addColorStop(0.1, 'rgba(255, 255, 255, 0.35)');
+            gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.05)');
+            gradient.addColorStop(1, 'rgba(255,255,255,0)');
+        } else {
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 0.60)');
+            gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.25)');
+            gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.05)');
+            gradient.addColorStop(1, 'rgba(255,255,255,0)');
+        }
+
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 128, 128);
+        const tex = new THREE.CanvasTexture(glowCanvas);
+        this.sharedTextures[kind] = tex;
+        return tex;
+    }
+
+    getSharedGeometry(kind) {
+        if (this.sharedGeometries[kind]) return this.sharedGeometries[kind];
+
+        let geo;
+        if (kind === 'gateway') {
+            geo = new THREE.CylinderGeometry(14, 14, 6, 32);
+        } else if (kind === 'gatewayEdges') {
+            geo = new THREE.EdgesGeometry(this.getSharedGeometry('gateway'));
+        } else if (kind === 'pyramid') {
+            geo = new THREE.ConeGeometry(7.5, 11, 4);
+            geo.rotateY(Math.PI / 4);
+        } else if (kind === 'pyramidEdges') {
+            geo = new THREE.EdgesGeometry(this.getSharedGeometry('pyramid'));
+        } else if (kind === 'cube') {
+            geo = new THREE.BoxGeometry(10, 10, 10);
+        } else if (kind === 'cubeEdges') {
+            geo = new THREE.EdgesGeometry(this.getSharedGeometry('cube'));
+        }
+
+        this.sharedGeometries[kind] = geo;
+        return geo;
+    }
 
     createGatewayNode() {
         const group = new THREE.Group();
+        const geometry = this.getSharedGeometry('gateway');
 
-        // The squashed cylinder (Router)
-        const geometry = new THREE.CylinderGeometry(14, 14, 6, 32);
-
-        // Custom material to mimic the Figma pink gradient
         const material = new THREE.MeshPhongMaterial({
             color: 0xEA7B95,
             emissive: 0xCE3E5E,
@@ -94,25 +180,16 @@ class Topology3D {
             shininess: 100
         });
         const mesh = new THREE.Mesh(geometry, material);
+        mesh.userData.sharedGeometry = true;
 
-        // Add white outline (EdgesGeometry)
-        const edges = new THREE.EdgesGeometry(geometry);
+        const edges = this.getSharedGeometry('gatewayEdges');
         const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
         const outline = new THREE.LineSegments(edges, lineMat);
+        outline.userData.sharedGeometry = true;
 
-        // Add white outer glow (Sprite)
-        const glowCanvas = document.createElement('canvas');
-        glowCanvas.width = 128; glowCanvas.height = 128;
-        const ctx = glowCanvas.getContext('2d');
-        const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
-        gradient.addColorStop(0.1, 'rgba(255, 255, 255, 0.35)');
-        gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.05)');
-        gradient.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, 128, 128);
-        const glowTex = new THREE.CanvasTexture(glowCanvas);
+        const glowTex = this.getSharedGlowTexture('gatewayGlow');
         const glowMat = new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending });
+        glowMat.userData.sharedMap = true;
         const glow = new THREE.Sprite(glowMat);
         glow.scale.set(45, 45, 1);
 
@@ -124,17 +201,12 @@ class Topology3D {
 
     createClientNode(status, deviceType = 'mobile') {
         const group = new THREE.Group();
-        const isOnline = (status === 'reachable' || status === 'online');
+        const state = (status || 'reachable').toLowerCase();
+        const isReachable = (state === 'reachable' || state === 'online');
+        const isUnreachable = (state === 'unreachable');
         const isRandomized = (deviceType === 'randomized');
 
-        // 4-sided Pyramid for Randomized MACs; Isometric Cube for identified devices
-        const geometry = isRandomized
-            ? new THREE.ConeGeometry(7.5, 11, 4)
-            : new THREE.BoxGeometry(10, 10, 10);
-
-        if (isRandomized) {
-            geometry.rotateY(Math.PI / 4); // Align pyramid base edges with isometric grid
-        }
+        const geometry = this.getSharedGeometry(isRandomized ? 'pyramid' : 'cube');
 
         const vertexShader = `
             varying vec2 vUv;
@@ -153,7 +225,6 @@ class Topology3D {
 
             void main() {
                 if (mode == 2) {
-                    // Randomized MAC Pyramid: Light Green (#ADD247) + Aqua (#22E69B) core, White edges
                     float sideEdge = abs(fract(vUv.x * 4.0) - 0.5) * 2.0;
                     float bottomEdge = 1.0 - smoothstep(0.0, 0.22, vUv.y);
                     float topApex = smoothstep(0.76, 1.0, vUv.y);
@@ -161,13 +232,11 @@ class Topology3D {
                     vec3 bodyGrad = mix(colorCenter, colorCenterAlt, clamp(vUv.y * 0.75 + sideEdge * 0.25, 0.0, 1.0));
                     gl_FragColor = vec4(mix(bodyGrad, colorEdge, edgeFactor), 1.0);
                 } else if (mode == 1) {
-                    // Other Devices Cube: Yellow (#F8E751) + Hot Pink (#E60393) core, Light Blue edges
                     float diag = clamp((vUv.x + vUv.y) * 0.5, 0.0, 1.0);
                     vec3 rainbowCore = mix(colorCenter, colorCenterAlt, diag);
                     float dist = distance(vUv, vec2(0.5));
                     gl_FragColor = vec4(mix(rainbowCore, colorEdge, smoothstep(0.18, 0.72, dist)), 1.0);
                 } else {
-                    // Standard Single-Hue Radial Gradient Cube
                     float dist = distance(vUv, vec2(0.5));
                     vec3 finalColor = mix(colorCenter, colorEdge, smoothstep(0.0, 0.8, dist));
                     gl_FragColor = vec4(finalColor, 1.0);
@@ -180,10 +249,18 @@ class Topology3D {
         let cEdge = new THREE.Color(0xC3E2FF);
         let mode = 0;
 
-        if (!isOnline) {
-            cCenter = new THREE.Color(0x91636d);
-            cCenterAlt = new THREE.Color(0x91636d);
-            cEdge = new THREE.Color(0x4a3237);
+        if (!isReachable) {
+            if (isUnreachable) {
+                // State 2: Unreachable (Amber-Gold degraded node)
+                cCenter = new THREE.Color(0xFFB347);
+                cCenterAlt = new THREE.Color(0xFFB347);
+                cEdge = new THREE.Color(0x7A4912);
+            } else {
+                // State 3: Offline (Muted rose-slate historical node)
+                cCenter = new THREE.Color(0x91636d);
+                cCenterAlt = new THREE.Color(0x91636d);
+                cEdge = new THREE.Color(0x4a3237);
+            }
         } else if (deviceType === 'laptop') {
             cCenter = new THREE.Color(0xF27115);
             cEdge = new THREE.Color(0xFFB37E);
@@ -214,25 +291,25 @@ class Topology3D {
         });
 
         const mesh = new THREE.Mesh(geometry, material);
+        mesh.userData.sharedGeometry = true;
 
-        // Crisp white wireframe edge outline
-        const edges = new THREE.EdgesGeometry(geometry);
-        const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: isRandomized ? 0.95 : 0.8 });
+        const edges = this.getSharedGeometry(isRandomized ? 'pyramidEdges' : 'cubeEdges');
+        const lineMat = new THREE.LineBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: !isReachable ? 0.45 : (isRandomized ? 0.95 : 0.8)
+        });
         const outline = new THREE.LineSegments(edges, lineMat);
+        outline.userData.sharedGeometry = true;
 
-        // Outer glow sprite
-        const glowCanvas = document.createElement('canvas');
-        glowCanvas.width = 128; glowCanvas.height = 128;
-        const ctx = glowCanvas.getContext('2d');
-        const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.60)');
-        gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.25)');
-        gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.05)');
-        gradient.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, 128, 128);
-        const glowTex = new THREE.CanvasTexture(glowCanvas);
-        const glowMat = new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending });
+        const glowTex = this.getSharedGlowTexture('clientGlow');
+        const glowMat = new THREE.SpriteMaterial({
+            map: glowTex,
+            transparent: true,
+            opacity: !isReachable ? 0.4 : 1.0,
+            blending: THREE.AdditiveBlending
+        });
+        glowMat.userData.sharedMap = true;
         const glow = new THREE.Sprite(glowMat);
         glow.scale.set(35, 35, 1);
 
@@ -242,25 +319,62 @@ class Topology3D {
         return group;
     }
 
-    buildGraph(devices) {
-        // Clear existing scene
-        this.nodes.forEach(n => this.scene.remove(n.mesh));
-        this.links.forEach(l => this.scene.remove(l));
+    disposeSceneObjects() {
+        this.nodes.forEach(n => {
+            n.mesh.traverse(child => {
+                if (child.geometry && !child.userData?.sharedGeometry) {
+                    child.geometry.dispose();
+                }
+                if (child.material) {
+                    const mats = Array.isArray(child.material) ? child.material : [child.material];
+                    mats.forEach(m => {
+                        if (m.map && !m.userData?.sharedMap) {
+                            m.map.dispose();
+                        }
+                        m.dispose();
+                    });
+                }
+            });
+            this.scene.remove(n.mesh);
+        });
+        this.links.forEach(l => {
+            if (l.geometry) l.geometry.dispose();
+            if (l.material) l.material.dispose();
+            this.scene.remove(l);
+        });
         this.nodes = [];
         this.links = [];
+        this._lastPinX = null;
+        this._lastPinY = null;
+    }
 
-        if (!devices || devices.length === 0) return;
+    buildGraph(devices) {
+        this.rawDevices = Array.isArray(devices) ? [...devices] : [];
+        this.disposeSceneObjects();
+
+        const liveCountEl = document.getElementById('map-count-live');
+        const allCountEl = document.getElementById('map-count-all');
+        const thresholdBadge = document.getElementById('map-threshold-badge');
+
+        if (this.rawDevices.length === 0) {
+            if (liveCountEl) liveCountEl.textContent = '0';
+            if (allCountEl) allCountEl.textContent = '0';
+            if (thresholdBadge) thresholdBadge.style.display = 'none';
+            if (this.pinMarker) this.pinMarker.style.display = 'none';
+            return;
+        }
 
         const scanOverlay = document.getElementById('map-scan-overlay');
         if (scanOverlay) scanOverlay.style.display = 'none';
 
-        // Separate Gateway from Clients (uses exact OS default gateway for routers & hotspots)
+        // Separate Gateway from Client Nodes
         let gatewayData = window.findGatewayDevice
-            ? window.findGatewayDevice(devices)
-            : devices.find(d => d.ip_address.endsWith('.1'));
-        let clientsData = gatewayData
-            ? devices.filter(d => d.mac_address !== gatewayData.mac_address)
-            : [...devices];
+            ? window.findGatewayDevice(this.rawDevices)
+            : this.rawDevices.find(d => d.ip_address.endsWith('.1'));
+
+        let allClients = gatewayData
+            ? this.rawDevices.filter(d => d.mac_address !== gatewayData.mac_address)
+            : [...this.rawDevices];
 
         if (!gatewayData) {
             gatewayData = {
@@ -271,25 +385,59 @@ class Topology3D {
             };
         }
 
-        // ==========================================
-        // MANUAL POSITIONING CONTROLS
-        // Adjust these numbers to move the map!
-        // ==========================================
+        // Priority sort: Reachable -> Unreachable -> Offline, then newest firstSeen
+        const statePriority = (s) => {
+            const st = (s || 'offline').toLowerCase();
+            if (st === 'reachable' || st === 'online') return 0;
+            if (st === 'unreachable') return 1;
+            return 2;
+        };
+
+        allClients.sort((a, b) => {
+            const rankDiff = statePriority(a.status) - statePriority(b.status);
+            if (rankDiff !== 0) return rankDiff;
+            return (b.firstSeen || 0) - (a.firstSeen || 0);
+        });
+
+        const liveClients = allClients.filter(d => statePriority(d.status) === 0);
+        if (liveCountEl) liveCountEl.textContent = String(liveClients.length);
+        if (allCountEl) allCountEl.textContent = String(allClients.length);
+
+        // Apply Live vs. All filter
+        const filteredClients = this.filterMode === 'live' ? liveClients : allClients;
+
+        // Apply Thresholding Cap
+        const isCapped = filteredClients.length > this.maxVisibleClients;
+        const visibleClients = isCapped
+            ? filteredClients.slice(0, this.maxVisibleClients)
+            : filteredClients;
+
+        if (thresholdBadge) {
+            if (isCapped) {
+                thresholdBadge.textContent = `CAP: ${visibleClients.length}/${filteredClients.length}`;
+                thresholdBadge.title = `Showing top ${visibleClients.length} priority nodes out of ${filteredClients.length}`;
+                thresholdBadge.style.display = 'inline-flex';
+            } else if (this.filterMode === 'live' && liveClients.length === 0 && allClients.length > 0) {
+                thresholdBadge.textContent = `0 LIVE • ${allClients.length} HISTORICAL`;
+                thresholdBadge.style.display = 'inline-flex';
+            } else {
+                thresholdBadge.style.display = 'none';
+            }
+        }
+
         const layoutConfig = {
-            gatewayHeight: 70,    // How high up the Pink Router sits. Increase to move up.
-            clientHeight: -40,    // How low the Blue Cubes sit. Increase to move up.
-            baseSpacing: 40,      // The default distance between cubes (<= 10 devices).
-            compactSpacing: 30,   // The distance between cubes (> 10 devices).
-            lineAnchorOffset: -5  // Where the dashed line connects to the router (negative = bottom of router).
+            gatewayHeight: 70,
+            clientHeight: -40,
+            baseSpacing: 40,
+            compactSpacing: 30,
+            lineAnchorOffset: -5
         };
 
         // 1. Position Gateway (Top Level)
         const gatewayMesh = this.createGatewayNode();
-        // Move gateway higher up using layoutConfig
         gatewayMesh.position.set(0, layoutConfig.gatewayHeight, 0);
         this.scene.add(gatewayMesh);
 
-        // ADD THIS LINE: Store the height for the animation loop
         this.gatewayBaseY = layoutConfig.gatewayHeight;
         this.gatewayData = gatewayData;
 
@@ -297,7 +445,6 @@ class Topology3D {
         const routerNameEl = document.getElementById('map-router-name');
         const routerIpEl = document.getElementById('map-router-ip');
         const pinTitleEl = document.getElementById('router-pin-title');
-        const pinMarkerEl = document.getElementById('router-pin-marker');
 
         const routerLabel = (gatewayData.hostname && gatewayData.hostname !== 'Unknown')
             ? gatewayData.hostname
@@ -306,7 +453,7 @@ class Topology3D {
         if (routerNameEl) routerNameEl.textContent = routerLabel;
         if (routerIpEl) routerIpEl.textContent = `[${gatewayData.ip_address}]`;
         if (pinTitleEl) pinTitleEl.textContent = `${routerLabel} • ${gatewayData.ip_address}`;
-        if (pinMarkerEl) pinMarkerEl.style.display = 'flex';
+        if (this.pinMarker) this.pinMarker.style.display = 'flex';
 
         this.nodes.push({
             mesh: gatewayMesh,
@@ -314,13 +461,15 @@ class Topology3D {
             isGateway: true
         });
 
-        // 2. Position Clients (Centered Diamond Grid)
-        const clientCount = clientsData.length;
-        // Scale spacing based on network size using layoutConfig
+        // 2. Position Visible Client Nodes (Centered Diamond Grid)
+        const clientCount = visibleClients.length;
         const spacing = clientCount <= 10 ? layoutConfig.baseSpacing : layoutConfig.compactSpacing;
-        const gridSize = Math.ceil(Math.sqrt(clientCount));
+        const gridSize = Math.max(1, Math.ceil(Math.sqrt(clientCount)));
 
-        // Calculate offset to center the grid perfectly under the gateway
+        // Auto-fit orthographic frustum so wider grids stay comfortably framed
+        this.viewSize = Math.max(120, Math.min(195, 102 + gridSize * 14));
+        this.onWindowResize();
+
         const offset = ((gridSize - 1) * spacing) / 2;
         let currentIndex = 0;
 
@@ -328,20 +477,16 @@ class Topology3D {
             for (let col = 0; col < gridSize; col++) {
                 if (currentIndex >= clientCount) break;
 
-                const client = clientsData[currentIndex];
-
-                // Centered diamond coordinates
+                const client = visibleClients[currentIndex];
                 const x = (col * spacing) - offset;
                 const z = (row * spacing) - offset;
-                const y = layoutConfig.clientHeight; // Lower plane
+                const y = layoutConfig.clientHeight;
 
                 const clientGroup = this.createClientNode(client.status, client.device_type);
-                clientGroup.position.set(x, y, z);
+                clientGroup.position.set(x, -60, z);
 
-                // Entry animation
-                clientGroup.position.y = -60;
                 new TWEEN.Tween(clientGroup.position)
-                    .to({ y: y }, 1000 + (currentIndex * 50))
+                    .to({ y: y }, 900 + (currentIndex * 40))
                     .easing(TWEEN.Easing.Cubic.Out)
                     .start();
 
@@ -352,21 +497,22 @@ class Topology3D {
                     isGateway: false
                 });
 
-                // 3. Draw Dashed White Lines
-                const points = [];
-                // Connect to the bottom center of the router using layoutConfig
-                points.push(new THREE.Vector3(0, layoutConfig.gatewayHeight + layoutConfig.lineAnchorOffset, 0));
-                points.push(new THREE.Vector3(x, y + 5, z)); // Top of client
+                // 3. Draw Dashed Connection Lines
+                const points = [
+                    new THREE.Vector3(0, layoutConfig.gatewayHeight + layoutConfig.lineAnchorOffset, 0),
+                    new THREE.Vector3(x, y + 5, z)
+                ];
 
+                const isReachable = (client.status || '').toLowerCase() === 'reachable';
                 const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
                 const lineMat = new THREE.LineDashedMaterial({
-                    color: 0xffffff,
+                    color: isReachable ? 0xffffff : 0x91636d,
                     linewidth: 1,
                     scale: 1,
                     dashSize: 4,
                     gapSize: 2,
                     transparent: true,
-                    opacity: 0.4
+                    opacity: isReachable ? 0.4 : 0.22
                 });
                 const line = new THREE.Line(lineGeo, lineMat);
                 line.computeLineDistances();
@@ -390,18 +536,13 @@ class Topology3D {
 
         this.raycaster.setFromCamera(this.mouse, this.camera);
 
-        const hitTargets = [];
-        this.nodes.forEach(n => {
-            hitTargets.push(n.mesh.children[0]);
-        });
-
+        const hitTargets = this.nodes.map(n => n.mesh.children[0]);
         const intersects = this.raycaster.intersectObjects(hitTargets, false);
 
         if (intersects.length > 0) {
             const hitMesh = intersects[0].object;
             const node = this.nodes.find(n => n.mesh.children[0] === hitMesh);
 
-            // Gateway uses the permanent pin marker instead of hover state
             if (node && node.isGateway) {
                 this.container.style.cursor = 'pointer';
                 this.hideTooltip();
@@ -412,20 +553,20 @@ class Topology3D {
                 return;
             }
 
-            this.container.style.cursor = 'crosshair';
+            this.container.style.cursor = 'pointer';
 
             if (node && node !== this.hoveredNode) {
                 if (this.hoveredNode) this.resetNodeScale(this.hoveredNode);
 
                 this.hoveredNode = node;
-                this.showTooltip(event, node);
+                this.showTooltip(event, node, rect);
 
                 new TWEEN.Tween(node.mesh.scale)
                     .to({ x: 1.15, y: 1.15, z: 1.15 }, 200)
                     .easing(TWEEN.Easing.Quadratic.Out)
                     .start();
             } else if (node) {
-                this.updateTooltipPosition(event);
+                this.updateTooltipPosition(event, rect);
             }
         } else {
             this.container.style.cursor = 'default';
@@ -483,15 +624,12 @@ class Topology3D {
     onMouseLeave() {
         this.hideTooltip();
         if (this.hoveredNode) {
-            new TWEEN.Tween(this.hoveredNode.mesh.scale)
-                .to({ x: 1, y: 1, z: 1 }, 200)
-                .easing(TWEEN.Easing.Quadratic.Out)
-                .start();
+            this.resetNodeScale(this.hoveredNode);
             this.hoveredNode = null;
         }
     }
 
-    showTooltip(event, node) {
+    showTooltip(event, node, cachedRect = null) {
         const typeLabels = {
             mobile: 'PHONE / TABLET',
             laptop: 'LAPTOP / PC',
@@ -500,6 +638,8 @@ class Topology3D {
             randomized: 'RANDOMIZED MAC'
         };
         const typeText = typeLabels[node.data.device_type] || 'CLIENT NODE';
+        const state = (node.data.status || 'offline').toUpperCase();
+        const stateColor = state === 'REACHABLE' ? '#51A7F8' : state === 'UNREACHABLE' ? '#FFB347' : '#91636d';
 
         this.tooltip.innerHTML = `
             <div class="tooltip-header glow-blue">${node.data.hostname}</div>
@@ -507,46 +647,31 @@ class Topology3D {
                 Type: ${typeText}<br>
                 IP: ${node.data.ip_address}<br>
                 MAC: ${node.data.mac_address || 'N/A'}<br>
-                Status: ${node.data.status.toUpperCase()}
+                Status: <strong style="color: ${stateColor};">${state}</strong>
             </div>
         `;
         this.tooltip.style.display = 'block';
-        this.updateTooltipPosition(event);
+        this.updateTooltipPosition(event, cachedRect);
     }
 
-    updateTooltipPosition(event) {
-        const rect = this.canvas.getBoundingClientRect();
+    updateTooltipPosition(event, cachedRect = null) {
+        const rect = cachedRect || this.canvas.getBoundingClientRect();
         const mouseX = event.clientX - rect.left;
         const mouseY = event.clientY - rect.top;
 
         this.tooltip.style.display = 'block';
 
-        // ==========================================
-        // MANUAL TOOLTIP BOUNDS CONTROLS
-        // Tweak these numbers to fix edge bleeding!
-        // ==========================================
-
-        // 1. If the bottom bleeds, INCREASE this number (try 160, 180, or 200). 
-        // This tells the math the box is taller than it really is, forcing it up earlier.
         const TOOLTIP_HEIGHT = 250;
-
-        // 2. If the right side bleeds, INCREASE this number.
         const TOOLTIP_WIDTH = 250;
-
-        // 3. The minimum distance (in pixels) the tooltip must keep from the walls.
         const EDGE_PADDING = 20;
 
         let finalX = mouseX + 15;
         let finalY = mouseY + 15;
 
-        // OPTIONAL FLIP MECHANIC: 
-        // If the mouse is within 150px of the bottom floor, flip the tooltip ABOVE the cursor.
-        // If it still bleeds, increase '150' to '200' to make it flip sooner.
         if (mouseY > rect.height - 150) {
             finalY = mouseY - TOOLTIP_HEIGHT - 10;
         }
 
-        // STRICT BRICK WALL CLAMP
         finalX = Math.max(EDGE_PADDING, Math.min(finalX, rect.width - TOOLTIP_WIDTH - EDGE_PADDING));
         finalY = Math.max(EDGE_PADDING, Math.min(finalY, rect.height - TOOLTIP_HEIGHT - EDGE_PADDING));
 
@@ -565,8 +690,10 @@ class Topology3D {
 
         const width = this.container.clientWidth;
         const height = this.container.clientHeight;
+        if (width <= 0 || height <= 0) return;
+
         const aspect = width / height;
-        const d = 120;
+        const d = this.viewSize;
 
         this.camera.left = -d * aspect;
         this.camera.right = d * aspect;
@@ -596,22 +723,22 @@ class Topology3D {
         if (!this.isRunning) return;
 
         this.animationFrameId = requestAnimationFrame(this.animate.bind(this));
-
         TWEEN.update();
 
         if (this.nodes.length > 0 && this.nodes[0].isGateway && this.gatewayBaseY) {
             const time = Date.now() * 0.001;
             this.nodes[0].mesh.position.y = this.gatewayBaseY + Math.sin(time * 2) * 2;
 
-            // Project 3D Router top-center to 2D pixel coords for the pinned label
-            const pinMarker = document.getElementById('router-pin-marker');
-            if (pinMarker && this.canvas.clientWidth > 0) {
+            if (this.pinMarker && this.canvas.clientWidth > 0) {
                 const anchor = new THREE.Vector3(0, this.nodes[0].mesh.position.y + 7, 0);
                 anchor.project(this.camera);
-                const screenX = (anchor.x * 0.5 + 0.5) * this.canvas.clientWidth;
-                const screenY = (-anchor.y * 0.5 + 0.5) * this.canvas.clientHeight;
-                pinMarker.style.left = `${screenX}px`;
-                pinMarker.style.top = `${screenY}px`;
+                const screenX = Math.round(((anchor.x * 0.5 + 0.5) * this.canvas.clientWidth) * 10) / 10;
+                const screenY = Math.round(((-anchor.y * 0.5 + 0.5) * this.canvas.clientHeight) * 10) / 10;
+                if (screenX !== this._lastPinX || screenY !== this._lastPinY) {
+                    this._lastPinX = screenX;
+                    this._lastPinY = screenY;
+                    this.pinMarker.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -100%)`;
+                }
             }
         }
 
@@ -619,10 +746,8 @@ class Topology3D {
     }
 }
 
-// Global instance to be accessed by main.js
 window.networkTopology3D = null;
 
-// Initialize when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
     const mapContainer = document.getElementById('map');
     if (mapContainer) {

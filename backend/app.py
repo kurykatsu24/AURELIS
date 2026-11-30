@@ -1,10 +1,11 @@
+import concurrent.futures
 import threading
 import time
 from flask import Flask, jsonify, request, Response
 from flask_cors import CORS
-from backend.feature_modules.network_discovery import get_local_network_info, discover_devices
+from backend.feature_modules.network_discovery import get_local_network_info, get_cached_network_info, discover_devices
 from backend.feature_modules.diagnostics import run_ping, run_traceroute
-from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection
+from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection, get_persistent_inventory, delete_inventory_device, delete_ping_logs_for_ip
 from backend.feature_modules.device_classifier import classify_device
 from backend.feature_modules.port_scanner import (
     audit_network_ports, detect_arp_spoofing, scan_host_ports,)
@@ -30,15 +31,19 @@ def run_scan_cycle():
     with cache_lock:
         latest_scan_cache["is_scanning"] = True
     try:
-        # 1. Device Discovery
-        devices = discover_devices(timeout=1.0)
+        net_info = get_cached_network_info()
+        gateway_ip = net_info.get("gateway_ip") or (
+            net_info.get("network_cidr", "192.168.1.0/24").split('/')[0].rsplit('.', 1)[0] + '.1'
+        )
+
+        # 1 & 2. Run Device Discovery (fast 0.25s ping sweep) and Gateway Health Ping concurrently
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            fut_devices = executor.submit(discover_devices, 0.25)
+            fut_ping = executor.submit(run_ping, gateway_ip, 2)
+            devices = fut_devices.result()
+            ping_res = fut_ping.result()
+
         log_scan(devices)
-        
-        # 2. Gateway Health Ping (Provides lightweight latency/loss metrics for the Overview tab)
-        net_info = get_local_network_info()
-        gateway_ip = net_info.get("gateway_ip") or (net_info.get("network_cidr", "192.168.1.0/24").split('/')[0].rsplit('.', 1)[0] + '.1')
-        
-        ping_res = run_ping(gateway_ip, count=2) # Only 2 packets to prevent network strain
         log_ping(
             ip_address=ping_res.get("target"),
             status=ping_res.get("status"),
@@ -69,7 +74,7 @@ def health_check():
 def network_info():
     """Phase 2: Retrieve active outbound IP and CIDR subnet block."""
     try:
-        info = get_local_network_info()
+        info = get_cached_network_info()
         return jsonify({
             "success": True,
             "local_ip": info.get("local_ip"),
@@ -96,7 +101,7 @@ def get_devices():
         is_scanning = True
         time.sleep(0.1) # Brief pause to allow the lock to engage
 
-    net_info = get_local_network_info()
+    net_info = get_cached_network_info()
     with cache_lock:
         return jsonify({
             "success": True,
@@ -270,7 +275,7 @@ def _compute_security_audit():
     alerts = []
     score = 100
 
-    net_info = get_local_network_info()
+    net_info = get_cached_network_info()
     gateway_ip = net_info.get("gateway_ip")
     subnet = net_info.get("network_cidr", "Unknown")
 
@@ -439,7 +444,7 @@ def security_alerts():
 def export_pdf_report():
     """Bonus Feature: Download branded PDF Network Diagnostic & Security Report."""
     try:
-        net_info = get_local_network_info()
+        net_info = get_cached_network_info()
         with cache_lock:
             devices = list(latest_scan_cache.get("devices", []))
             gw_health = dict(latest_scan_cache.get("gateway_health", {"latency": 0.0, "loss": 0.0}))
@@ -553,6 +558,32 @@ def diagnostic_traceroute():
     except Exception as exc:
         return jsonify({"success": False, "error": str(exc)}), 500
 
+@app.route('/api/devices/inventory', methods=['GET'])
+def api_get_persistent_inventory():
+    try:
+        devices = get_persistent_inventory()
+        return jsonify({"success": True, "devices": devices})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/devices/inventory/<path:mac_address>', methods=['DELETE'])
+def api_delete_inventory_device(mac_address):
+    try:
+        delete_inventory_device(mac_address)
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/reports/statistics/<path:ip_address>', methods=['DELETE'])
+def api_delete_host_statistics(ip_address):
+    try:
+        deleted = delete_ping_logs_for_ip(ip_address)
+        return jsonify({"success": True, "deleted_count": deleted})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+        
+
 if __name__ == '__main__':
-    # Run the server on port 5000 with debug mode enabled for development
-    app.run(debug=True, host='127.0.0.1', port=5000)
+    app.run(host='127.0.0.1', port=5000, debug=True, use_reloader=False)
