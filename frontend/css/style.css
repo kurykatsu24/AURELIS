@@ -499,6 +499,7 @@ h5 {
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     padding: 24px;
+    scroll-margin-top: 84px;
 }
 
 .panel-header {
@@ -1682,4 +1683,280 @@ body,
     justify-content: center;
     font-size: 11.5px;
     padding: 7px 10px;
+}
+
+/* ==========================================
+   Host Stats Gateway Badge, Row Delete & Scoped Confirm
+   ========================================== */
+.stats-ip-cell {
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.data-table td.stats-ip-cell--gateway {
+    padding-top: 7px;
+    padding-bottom: 11px;
+}
+
+.stats-ip-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+}
+
+.stats-gw-badge {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: var(--font-data);
+    font-size: 8.5px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: 0.6px;
+    color: var(--color-pink);
+    background: rgba(234, 123, 148, 0.14);
+    border: 1px solid rgba(234, 123, 148, 0.4);
+}
+
+.stats-row-delete-btn {
+    background: transparent;
+    border: none;
+    color: var(--color-text-secondary);
+    font-size: 17px;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.stats-row-delete-btn:hover {
+    opacity: 1;
+    color: #FF6B8B;
+    background: rgba(255, 77, 109, 0.14);
+}
+
+.inventory-delete-btn {
+    margin-left: 4px;
+    color: var(--color-text-secondary);
+}
+
+.inventory-delete-btn:hover {
+    border-color: rgba(255, 77, 109, 0.55);
+    color: #FF6B8B;
+}
+
+.scoped-confirm-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(8, 9, 12, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: fadeIn 0.18s ease;
+}
+
+[data-theme="light"] .scoped-confirm-overlay {
+    background: rgba(244, 245, 248, 0.84);
+}
+
+.scoped-confirm-card {
+    width: 100%;
+    max-width: 320px;
+    padding: 20px;
+    border-radius: 12px;
+    text-align: center;
+    background: var(--color-bg-card);
+    border: 1px solid rgba(255, 77, 109, 0.42);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+.scoped-confirm-icon {
+    width: 36px;
+    height: 36px;
+    margin: 0 auto 10px auto;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #FF6B8B;
+    background: rgba(255, 77, 109, 0.14);
+    border: 1px solid rgba(255, 77, 109, 0.35);
+}
+
+/* ==========================================================================
+   Step 1: Map Top-Left HUD Stack & Live / All Filter Controls
+   ========================================================================== */
+.map-hud-top-left {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.map-hud-top-left .map-hud-banner {
+    position: static;
+}
+
+.map-hud-filter-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    background: rgba(18, 19, 25, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-radius: 8px;
+}
+
+.map-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-data);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.map-filter-btn:hover {
+    color: var(--color-text-primary);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.map-filter-btn.active {
+    color: var(--color-text-primary);
+    background: rgba(234, 123, 148, 0.16);
+    border-color: rgba(234, 123, 148, 0.48);
+}
+
+.filter-dot.live {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-online);
+    box-shadow: 0 0 7px var(--color-online);
+}
+
+.map-threshold-pill {
+    padding: 3px 8px;
+    margin-left: 2px;
+    border-radius: 5px;
+    font-size: 10px;
+    color: #FFB347;
+    background: rgba(255, 179, 71, 0.12);
+    border: 1px solid rgba(255, 179, 71, 0.35);
+    white-space: nowrap;
+}
+
+[data-theme="light"] .map-hud-filter-bar {
+    background: rgba(255, 255, 255, 0.86);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+/* ==========================================================================
+   Step 2: 3-State Lifecycle Badges & Semi-Donut Sticker
+   ========================================================================== */
+:root {
+    --color-unreachable: #FFB347;
+}
+
+.badge-unreachable {
+    background: rgba(255, 179, 71, 0.12);
+    color: #FFB347;
+    border: 1px solid rgba(255, 179, 71, 0.4);
+}
+
+.offline-label {
+    left: 50%;
+    top: 30%;
+}
+
+.donut-legend {
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Step 3: Host Performance Statistics Layout & Column Fit
+   ========================================================================== */
+.reports-grid {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    align-items: stretch;
+}
+
+.reports-charts-col {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+}
+
+.host-stats-panel {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.host-stats-scroll {
+    flex: 1;
+    max-height: 510px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.host-stats-table {
+    width: 100%;
+    table-layout: fixed;
+}
+
+.host-stats-table th,
+.host-stats-table td {
+    padding: 11px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.host-stats-table th:last-child,
+.host-stats-table td:last-child {
+    padding-left: 2px;
+    padding-right: 4px;
+    text-align: right;
+    overflow: visible;
+}
+
+.stats-gw-badge {
+    margin-left: 5px;
+    padding: 1px 5px;
+    font-size: 9px;
+}
+
+@media (max-width: 1180px) {
+    .reports-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .host-stats-scroll {
+        max-height: 380px;
+    }
 }

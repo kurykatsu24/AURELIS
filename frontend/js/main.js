@@ -51,6 +51,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
     navItems.forEach(item => {
         item.addEventListener('click', () => {
+            const currentActiveId = document.querySelector('.page-section.active')?.id;
+            const targetId = item.getAttribute('data-target');
+
+            // Dismiss any open confirmation modals when changing tabs
+            if (typeof closeScopedStatsDeleteConfirm === 'function') {
+                closeScopedStatsDeleteConfirm();
+            }
+            if (verifyModal) {
+                verifyModal.style.display = 'none';
+            }
+
+            // Close floating 3D topology inspector & hover tooltip when leaving Network Map
+            if (targetId !== 'map') {
+                if (typeof window.closeTopologyInspector === 'function') {
+                    window.closeTopologyInspector();
+                }
+                const mapTooltip = document.getElementById('map-tooltip');
+                if (mapTooltip) mapTooltip.style.display = 'none';
+            }
+
+            // Clear Ping, Port Scan & Traceroute results when leaving or re-entering Diagnostics
+            if (currentActiveId === 'diagnostics' || targetId === 'diagnostics') {
+                resetDiagnosticsPanels();
+            }
+
             // Remove active states
             navItems.forEach(nav => nav.classList.remove('active'));
             item.classList.add('active');
@@ -59,7 +84,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 section.classList.remove('active');
             });
 
-            const targetId = item.getAttribute('data-target');
             const targetSection = document.getElementById(targetId);
             if (targetSection) {
                 // Snap to top INSTANTLY (0,0) before the new tab renders to prevent the harsh scroll animation
@@ -68,14 +92,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.scrollTo(0, 0);
 
                 targetSection.classList.add('active');
-
-                // Close transient overlays when switching tabs
-                if (targetId !== 'map' && typeof window.closeTopologyInspector === 'function') {
-                    window.closeTopologyInspector();
-                }
-                if (targetId !== 'diagnostics' && typeof resetTracerouteResults === 'function') {
-                    resetTracerouteResults();
-                }
 
                 // Phase 9: Manage WebGL Lifecycle to save battery
                 if (window.networkTopology3D) {
@@ -87,7 +103,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             drawNetworkMap();
                         }, 50);
                     } else {
-                        window.networkTopology3D.hideTooltip();
                         window.networkTopology3D.pause();
                     }
                 }
@@ -151,6 +166,9 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
+    let isBackendOnline = false;
+    const INVENTORY_CACHE_KEY = 'aurelis-persistent-inventory-v1';
+
     // Fetch Initial Network Info
     async function fetchNetworkInfo() {
         const ipDisplay = document.getElementById('gateway-ip-display');
@@ -162,6 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
 
             if (data.success) {
+                isBackendOnline = true;
                 window.aurelisLocalIp = data.local_ip;
                 window.aurelisGatewayIp = data.gateway_ip || null;
                 window.aurelisSubnet = data.network_cidr || '';
@@ -174,12 +193,21 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } catch (error) {
             console.error("Failed to fetch network info:", error);
+            isBackendOnline = false;
             if (ipDisplay) ipDisplay.textContent = "API DISCONNECTED";
             if (statusText) statusText.textContent = "Backend Offline";
             if (statusDot) statusDot.className = "status-dot offline";
 
             const lastScanEl = document.querySelector('.last-scan span');
             if (lastScanEl) lastScanEl.textContent = "Connection Lost";
+
+            // Keep persistent inventory visible as Offline while keeping Overview Preview live-only
+            deviceTracker.forEach(dev => {
+                dev.status = 'offline';
+                dev.missedScans = 3;
+                dev.seenInCurrentSession = false;
+            });
+            renderDevices();
         }
     }
 
@@ -210,7 +238,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const donutValUnreachable = document.getElementById('donut-val-unreachable');
     const recentActivityList = document.getElementById('recent-activity-list');
 
-    // Initialize empty Semi-Donut Chart
+    const OFFLINE_MISSED_SCANS_THRESHOLD = 3;
+
+    function normalizeDeviceStatus(rawStatus) {
+        const st = (rawStatus || 'offline').toLowerCase();
+        if (st === 'reachable' || st === 'online') return 'reachable';
+        if (st === 'unreachable') return 'unreachable';
+        return 'offline';
+    }
+
+    function getStatusRank(status) {
+        const st = normalizeDeviceStatus(status);
+        if (st === 'reachable') return 0;
+        if (st === 'unreachable') return 1;
+        return 2;
+    }
+
+    // Initialize empty 2-State Live Semi-Donut Chart (Reachable vs. Unreachable)
     function initDeviceStatusDonut() {
         const ctx = document.getElementById('device-status-donut');
         if (!ctx) return;
@@ -220,7 +264,7 @@ document.addEventListener('DOMContentLoaded', () => {
             data: {
                 labels: ['Reachable', 'Unreachable'],
                 datasets: [{
-                    data: [0, 100], // Default grey ring
+                    data: [0, 100],
                     backgroundColor: ['#51A7F8', '#191B21'],
                     borderWidth: 0,
                     hoverOffset: 4
@@ -240,7 +284,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Call immediately on load
     initDeviceStatusDonut();
 
     // Phase 10: Render Network Performance Line Chart
@@ -378,10 +421,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Phase 10: Push Live Data to Chart directly from Frontend state
-    function pushLiveNetworkPerformanceData(deviceCount) {
+    function pushLiveNetworkPerformanceData(deviceCount, scanTimestampSec = null) {
         if (!overviewPerformanceInstance) return;
 
-        const nowObj = new Date();
+        const nowObj = scanTimestampSec ? new Date(scanTimestampSec * 1000) : new Date();
         const nowString = nowObj.toLocaleTimeString([], { hour12: false });
         const fullDateStr = formatChartDateTime(nowObj);
 
@@ -408,10 +451,105 @@ document.addEventListener('DOMContentLoaded', () => {
         return 'circle-mobile';
     }
 
-    function updateDeviceTable(tbodyElement, devices) {
-        if (!tbodyElement) return;
+    function saveInventoryToCache() {
+        try {
+            const serialized = Array.from(deviceTracker.values()).map(d => ({
+                ...d,
+                firstSeen: d.firstSeen instanceof Date ? d.firstSeen.toISOString() : d.firstSeen
+            }));
+            localStorage.setItem(INVENTORY_CACHE_KEY, JSON.stringify(serialized));
+        } catch (e) {
+            console.warn('Unable to cache persistent inventory:', e);
+        }
+    }
 
-        if (devices.length > 0 && tbodyElement.querySelector('td[colspan]')) {
+    function parseDeviceTimestamp(rawTs) {
+        if (!rawTs) return new Date();
+        if (rawTs instanceof Date) return rawTs;
+        const parsed = new Date(typeof rawTs === 'string' && !rawTs.includes('T') ? rawTs.replace(' ', 'T') + 'Z' : rawTs);
+        return isNaN(parsed.getTime()) ? new Date() : parsed;
+    }
+
+    async function hydratePersistentInventory() {
+        // 1. Instant local cache load (keeps Device Inventory populated even when Flask is stopped)
+        try {
+            const cachedRaw = localStorage.getItem(INVENTORY_CACHE_KEY);
+            if (cachedRaw) {
+                const cachedList = JSON.parse(cachedRaw);
+                cachedList.forEach(dev => {
+                    if (!dev.mac_address) return;
+                    deviceTracker.set(dev.mac_address, {
+                        ...dev,
+                        status: 'offline',
+                        missedScans: 3,
+                        seenInCurrentSession: false,
+                        firstSeen: parseDeviceTimestamp(dev.firstSeen)
+                    });
+                });
+                renderDevices();
+            }
+        } catch (e) {
+            console.warn('Failed to restore cached inventory:', e);
+        }
+
+        // 2. Merge authoritative SQLite persistent inventory when backend is reachable
+        try {
+            const res = await fetch(`${API_BASE_URL}/devices/inventory`);
+            const data = await res.json();
+            if (data.success && Array.isArray(data.devices)) {
+                data.devices.forEach(dev => {
+                    if (!dev.mac_address) return;
+                    const existing = deviceTracker.get(dev.mac_address);
+                    if (!existing) {
+                        deviceTracker.set(dev.mac_address, {
+                            ...dev,
+                            status: 'offline',
+                            missedScans: 3,
+                            seenInCurrentSession: false,
+                            firstSeen: parseDeviceTimestamp(dev.last_seen)
+                        });
+                    } else {
+                        existing.custom_name = dev.custom_name || existing.custom_name;
+                        existing.hostname = dev.custom_name || dev.hostname || existing.hostname;
+                        existing.device_type = dev.device_type || existing.device_type;
+                        existing.is_trusted = Boolean(dev.is_trusted || existing.is_trusted);
+                    }
+                });
+                saveInventoryToCache();
+                renderDevices();
+            }
+        } catch (err) {
+            // Backend offline — local cache already rendered above
+        }
+    }
+
+    async function removeOfflineInventoryDevice(macAddress) {
+        deviceTracker.delete(macAddress);
+        saveInventoryToCache();
+        renderDevices();
+        try {
+            await fetch(`${API_BASE_URL}/devices/inventory/${encodeURIComponent(macAddress)}`, {
+                method: 'DELETE'
+            });
+        } catch (err) {
+            console.warn('Offline delete will sync on next backend connection:', err);
+        }
+    }
+
+    function updateDeviceTable(tbodyElement, devices, options = {}) {
+        if (!tbodyElement) return;
+        const { allowDeleteInactive = false, emptyMessage = 'No network has been scanned yet.' } = options;
+
+        if (devices.length === 0) {
+            tbodyElement.innerHTML = `
+                <tr>
+                    <td colspan="6" style="text-align:center; opacity:0.5;">${emptyMessage}</td>
+                </tr>
+            `;
+            return;
+        }
+
+        if (tbodyElement.querySelector('td[colspan]')) {
             tbodyElement.innerHTML = '';
         }
 
@@ -422,27 +560,34 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         const targetMacs = new Set(devices.map(d => d.mac_address));
-
         existingRows.forEach((row, mac) => {
             if (!targetMacs.has(mac)) row.remove();
         });
 
         devices.forEach((device, index) => {
             const timeString = device.firstSeen.toLocaleTimeString([], { hour12: false });
-            let badgeClass = 'badge-online';
-            let displayStatus = 'Detected';
+            const state = normalizeDeviceStatus(device.status);
 
-            if (device.status === 'unreachable' || device.status === 'offline' || device.status === 'error') {
-                badgeClass = 'badge-offline';
-                displayStatus = 'Unreachable';
-            } else if (device.status === 'reachable') {
+            let badgeClass = 'badge-offline';
+            let displayStatus = 'Offline';
+
+            if (state === 'reachable') {
                 badgeClass = 'badge-online';
                 displayStatus = 'Reachable';
+            } else if (state === 'unreachable') {
+                badgeClass = 'badge-unreachable';
+                displayStatus = 'Unreachable';
             }
 
+            const isInactive = state !== 'reachable';
             const shapeClass = getDeviceShapeClass(device.device_type);
             const trustHTML = device.is_trusted ? `<span class="trust-pill">TRUSTED</span>` : '';
             const nameCellHTML = `<span class="device-name-cell"><span class="legend-shape ${shapeClass}" title="${(device.device_type || 'mobile').toUpperCase()}"></span><span>${device.hostname}</span>${trustHTML}</span>`;
+            const deleteBtnHTML = (allowDeleteInactive && isInactive)
+                ? `<button type="button" class="map-hud-edit-btn inventory-delete-btn" data-mac="${device.mac_address}" title="Remove Inactive Device">
+                        <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+                   </button>`
+                : '';
 
             let row = existingRows.get(device.mac_address);
 
@@ -460,6 +605,20 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (badge.textContent !== displayStatus) badge.textContent = displayStatus;
                 }
 
+                const hasDeleteBtn = Boolean(cells[5].querySelector('.inventory-delete-btn'));
+                const wantsDeleteBtn = Boolean(deleteBtnHTML);
+                if (hasDeleteBtn !== wantsDeleteBtn) {
+                    cells[5].innerHTML = `
+                        <button type="button" class="map-hud-edit-btn verify-device-btn" data-mac="${device.mac_address}" title="Label & Verify Hardware">
+                            <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
+                        </button>
+                        ${deleteBtnHTML}
+                    `;
+                    cells[5].querySelector('.verify-device-btn')?.addEventListener('click', () => openVerifyModal(device.mac_address));
+                    cells[5].querySelector('.inventory-delete-btn')?.addEventListener('click', () => removeOfflineInventoryDevice(device.mac_address));
+                    refreshIcons(cells[5]);
+                }
+
                 if (tbodyElement.children[index] !== row) {
                     tbodyElement.insertBefore(row, tbodyElement.children[index] || null);
                 }
@@ -472,13 +631,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td class="font-mono">${device.mac_address}</td>
                     <td class="font-mono" style="opacity: 0.7;">${timeString}</td>
                     <td><span class="badge ${badgeClass}">${displayStatus}</span></td>
-                    <td style="text-align: right;">
+                    <td style="text-align: right; white-space: nowrap;">
                         <button type="button" class="map-hud-edit-btn verify-device-btn" data-mac="${device.mac_address}" title="Label & Verify Hardware">
                             <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
                         </button>
+                        ${deleteBtnHTML}
                     </td>
                 `;
                 row.querySelector('.verify-device-btn').addEventListener('click', () => openVerifyModal(device.mac_address));
+                row.querySelector('.inventory-delete-btn')?.addEventListener('click', () => removeOfflineInventoryDevice(device.mac_address));
                 tbodyElement.insertBefore(row, tbodyElement.children[index] || null);
                 refreshIcons(row);
             }
@@ -486,108 +647,106 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderDevices() {
-        // Sort devices in reverse chronological order (newest connections first)
         const allDevices = Array.from(deviceTracker.values()).sort((a, b) => b.firstSeen - a.firstSeen);
-
-        // Keep Diagnostics Gateway label & default Ping IP synced with active network
         syncDiagnosticsGatewayContext();
 
-        // Render Overview Preview (Strictly capped at 10 items) using keyed reconciliation
+        // Live Active Devices: only Reachable and transient Unreachable hosts (aged-out Offline stays in Inventory)
+        const activeSessionDevices = isBackendOnline
+            ? allDevices
+                .filter(d => normalizeDeviceStatus(d.status) !== 'offline')
+                .sort((a, b) => {
+                    const rankDiff = getStatusRank(a.status) - getStatusRank(b.status);
+                    return rankDiff !== 0 ? rankDiff : b.firstSeen - a.firstSeen;
+                })
+            : [];
+
         if (deviceTableBody) {
-            updateDeviceTable(deviceTableBody, allDevices.slice(0, 10));
-        }
-
-        // Render Full Device Inventory Tab (Uncapped, shows all devices) using keyed reconciliation
-        if (fullInventoryBody) {
-            updateDeviceTable(fullInventoryBody, allDevices);
-        }
-
-        // Dynamically Calculate & Render Device Status Data
-        const total = allDevices.length;
-        if (total > 0) {
-            let unreachableCount = 0;
-            allDevices.forEach(d => {
-                if (d.status === 'unreachable' || d.status === 'offline' || d.status === 'error') {
-                    unreachableCount++;
-                }
+            updateDeviceTable(deviceTableBody, activeSessionDevices.slice(0, 10), {
+                allowDeleteInactive: false,
+                emptyMessage: isBackendOnline
+                    ? 'No active reachable devices detected in latest scan.'
+                    : 'No network has been scanned yet.'
             });
-            const reachableCount = total - unreachableCount;
+        }
 
-            // 1. Update Dashboard Overview Metric Cards
-            if (metricReachable) metricReachable.textContent = reachableCount;
-            // Add a hook to update the top 'Discovered Devices' metric if you have its ID
-            const metricDiscovTop = document.querySelector('.metric-card:nth-child(1) .metric-value');
-            if (metricDiscovTop) metricDiscovTop.textContent = total;
+        // Full Device Inventory: persistent across disconnects & refreshes (Reachable -> Unreachable -> Offline)
+        const inventorySorted = [...allDevices].sort((a, b) => {
+            const rankDiff = getStatusRank(a.status) - getStatusRank(b.status);
+            if (rankDiff !== 0) return rankDiff;
+            return b.firstSeen - a.firstSeen;
+        });
 
-            // 2. Update Semi-Donut Chart & Dynamic Labels
-            const labelReachable = document.querySelector('.reachable-label');
-            const labelUnreachable = document.querySelector('.unreachable-label');
+        if (fullInventoryBody) {
+            updateDeviceTable(fullInventoryBody, inventorySorted, {
+                allowDeleteInactive: true,
+                emptyMessage: 'No devices discovered yet. Run a network scan to populate inventory.'
+            });
+        }
 
-            if (donutValReachable) donutValReachable.textContent = reachableCount;
-            if (donutValUnreachable) donutValUnreachable.textContent = unreachableCount;
+        // Live Session 2-State Counts (drives Overview KPI cards and Semi-Donut)
+        const total = activeSessionDevices.length;
+        let reachableCount = 0;
+        let unreachableCount = 0;
 
-            if (deviceStatusDonutInstance) {
-                const donutStateKey = `${reachableCount}:${unreachableCount}`;
-                if (donutStateKey !== lastDonutStateKey) {
-                    lastDonutStateKey = donutStateKey;
+        activeSessionDevices.forEach(d => {
+            const st = normalizeDeviceStatus(d.status);
+            if (st === 'reachable') reachableCount++;
+            else if (st === 'unreachable') unreachableCount++;
+        });
 
-                    if (reachableCount === 0 && unreachableCount === 0) {
-                        deviceStatusDonutInstance.data.datasets[0].data = [0, 100];
-                        deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#191B21'];
-                        if (labelReachable) labelReachable.style.opacity = '0';
-                        if (labelUnreachable) labelUnreachable.style.opacity = '0';
-                        deviceStatusDonutInstance.update();
-                    } else {
-                        deviceStatusDonutInstance.data.datasets[0].data = [reachableCount, unreachableCount];
-                        deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#91636d'];
+        if (metricReachable) metricReachable.textContent = total > 0 ? reachableCount : '--';
+        if (metricDiscovered) metricDiscovered.textContent = total > 0 ? total : '--';
 
-                        // --- Center Label Positioning ---
-                        // Force Chart.js to recalculate its layout
-                        deviceStatusDonutInstance.update();
+        const labelReachable = document.querySelector('.reachable-label');
+        const labelUnreachable = document.querySelector('.unreachable-label');
 
-                        const chart = deviceStatusDonutInstance;
-                        const meta = chart.getDatasetMeta(0);
+        if (donutValReachable) donutValReachable.textContent = reachableCount;
+        if (donutValUnreachable) donutValUnreachable.textContent = unreachableCount;
 
-                        // Get the exact center coordinate of the donut hole
-                        const centerX = meta.data[0].x;
-                        const centerY = meta.data[0].y;
+        if (deviceStatusDonutInstance) {
+            const donutStateKey = `${reachableCount}:${unreachableCount}`;
+            if (donutStateKey !== lastDonutStateKey) {
+                lastDonutStateKey = donutStateKey;
 
-                        // The distance from the center hole to the middle of the colored arc
-                        const arcRadius = (meta.data[0].outerRadius + meta.data[0].innerRadius) / 2;
+                if (total === 0) {
+                    deviceStatusDonutInstance.data.datasets[0].data = [0, 100];
+                    deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#191B21'];
+                    [labelReachable, labelUnreachable].forEach(el => {
+                        if (el) el.style.opacity = '0';
+                    });
+                    deviceStatusDonutInstance.update();
+                } else {
+                    deviceStatusDonutInstance.data.datasets[0].data = [reachableCount, unreachableCount];
+                    deviceStatusDonutInstance.data.datasets[0].backgroundColor = ['#51A7F8', '#FFB347'];
+                    deviceStatusDonutInstance.update();
 
-                        // If it's a 100% reachable network (like your 17 devices screenshot)
-                        if (reachableCount > 0 && unreachableCount === 0 && labelReachable) {
-                            // Pin it exactly top-center
-                            labelReachable.style.left = `${centerX}px`;
-                            labelReachable.style.top = `${centerY - arcRadius}px`;
-                            labelReachable.style.opacity = '1';
-                            if (labelUnreachable) labelUnreachable.style.opacity = '0';
+                    const meta = deviceStatusDonutInstance.getDatasetMeta(0);
+                    const centerX = meta.data[0].x;
+                    const centerY = meta.data[0].y;
+                    const arcRadius = (meta.data[0].outerRadius + meta.data[0].innerRadius) / 2;
+
+                    const segments = [
+                        { count: reachableCount, el: labelReachable, arc: meta.data[0] },
+                        { count: unreachableCount, el: labelUnreachable, arc: meta.data[1] }
+                    ];
+
+                    const activeSegments = segments.filter(s => s.count > 0);
+                    segments.forEach(s => {
+                        if (!s.el) return;
+                        if (s.count <= 0 || !s.arc) {
+                            s.el.style.opacity = '0';
+                            return;
                         }
-                        // If it's a split network (like your 8 / 2 screenshot)
-                        else {
-                            // Position Reachable Label (Left curve)
-                            if (reachableCount > 0 && labelReachable) {
-                                const start = meta.data[0].startAngle;
-                                const end = meta.data[0].endAngle;
-                                const mid = start + (end - start) / 2;
-
-                                labelReachable.style.left = `${centerX + Math.cos(mid) * arcRadius}px`;
-                                labelReachable.style.top = `${centerY + Math.sin(mid) * arcRadius}px`;
-                                labelReachable.style.opacity = '1';
-                            }
-
-                            // Position Unreachable Label (Right curve)
-                            if (unreachableCount > 0 && labelUnreachable && meta.data[1]) {
-                                const start = meta.data[1].startAngle;
-                                const end = meta.data[1].endAngle;
-                                const mid = start + (end - start) / 2;
-
-                                labelUnreachable.style.left = `${centerX + Math.cos(mid) * arcRadius}px`;
-                                labelUnreachable.style.top = `${centerY + Math.sin(mid) * arcRadius}px`;
-                                labelUnreachable.style.opacity = '1';
-                            }
+                        if (activeSegments.length === 1) {
+                            s.el.style.left = `${centerX}px`;
+                            s.el.style.top = `${centerY - arcRadius}px`;
+                        } else {
+                            const mid = s.arc.startAngle + (s.arc.endAngle - s.arc.startAngle) / 2;
+                            s.el.style.left = `${centerX + Math.cos(mid) * arcRadius}px`;
+                            s.el.style.top = `${centerY + Math.sin(mid) * arcRadius}px`;
                         }
-                    }
+                        s.el.style.opacity = '1';
+                    });
                 }
             }
         }
@@ -676,14 +835,39 @@ document.addEventListener('DOMContentLoaded', () => {
             let newDevicesFound = 0;
             let lastNewDeviceName = "";
 
+            isBackendOnline = true;
             const incomingSignature = `${data.last_scanned || ''}|${data.devices.length}|` +
                 data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.hostname}:${d.device_type}:${d.is_trusted}`).join(',');
 
             if (incomingSignature !== lastDeviceSyncSignature) {
                 lastDeviceSyncSignature = incomingSignature;
 
+                const activeMacs = new Set();
+
                 data.devices.forEach(device => {
+                    activeMacs.add(device.mac_address.toLowerCase());
+                    const incomingStatus = normalizeDeviceStatus(device.status || 'reachable');
+
                     if (!deviceTracker.has(device.mac_address)) {
+                        const cleanHost = (device.hostname || '').trim().toLowerCase();
+                        if (cleanHost && cleanHost !== 'unknown') {
+                            for (const [oldMac, oldDev] of deviceTracker.entries()) {
+                                const oldInactive = normalizeDeviceStatus(oldDev.status) !== 'reachable';
+                                const oldHost = (oldDev.hostname || '').trim().toLowerCase();
+                                if (oldInactive && oldHost === cleanHost && (oldDev.is_trusted || oldDev.custom_name)) {
+                                    device.custom_name = oldDev.custom_name || device.custom_name;
+                                    device.hostname = oldDev.custom_name || device.hostname;
+                                    device.device_type = oldDev.device_type || device.device_type;
+                                    device.is_trusted = oldDev.is_trusted;
+                                    deviceTracker.delete(oldMac);
+                                    break;
+                                }
+                            }
+                        }
+
+                        device.status = incomingStatus;
+                        device.missedScans = incomingStatus === 'reachable' ? 0 : 1;
+                        device.seenInCurrentSession = true;
                         device.firstSeen = new Date();
                         deviceTracker.set(device.mac_address, device);
                         newDevicesFound++;
@@ -698,12 +882,32 @@ document.addEventListener('DOMContentLoaded', () => {
                         existing.vendor = device.vendor || existing.vendor;
                         existing.is_randomized = device.is_randomized;
                         existing.is_trusted = device.is_trusted;
-                        if (existing.status !== 'unreachable') existing.status = device.status;
+                        existing.status = incomingStatus;
+                        existing.seenInCurrentSession = true;
+                        if (incomingStatus === 'reachable') {
+                            existing.missedScans = 0;
+                            existing.firstSeen = new Date();
+                        } else {
+                            existing.missedScans = Math.max(1, existing.missedScans || 1);
+                        }
                     }
                 });
 
-                if (metricDiscovered) metricDiscovered.textContent = deviceTracker.size;
-                renderDevices(); // Only re-render when scan timestamp or device state changed
+                // Age absent hosts: 1–2 missed sweeps = Unreachable, >=3 missed sweeps = Offline
+                if (!data.is_scanning && data.devices.length > 0) {
+                    deviceTracker.forEach((dev, mac) => {
+                        if (!activeMacs.has(mac.toLowerCase())) {
+                            if (normalizeDeviceStatus(dev.status) === 'offline') return;
+                            dev.missedScans = (dev.missedScans || 0) + 1;
+                            dev.status = dev.missedScans >= OFFLINE_MISSED_SCANS_THRESHOLD
+                                ? 'offline'
+                                : 'unreachable';
+                        }
+                    });
+                }
+
+                saveInventoryToCache();
+                renderDevices();
             }
 
             // 2. Timer & State Management
@@ -730,8 +934,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     isCurrentlyScanning = false;
                     clearInterval(uiTimerId);
 
+                    const scannedDeviceCount = Array.isArray(data.devices)
+                        ? data.devices.length
+                        : Array.from(deviceTracker.values()).filter(d => normalizeDeviceStatus(d.status) !== 'offline').length;
+
                     // Update History & Activity ONLY when a scan transitions from active to finished
-                    pushLiveNetworkPerformanceData(deviceTracker.size);
+                    pushLiveNetworkPerformanceData(scannedDeviceCount, data.last_scanned);
                     const historySection = document.getElementById('history');
                     if (historySection && historySection.classList.contains('active')) fetchHistory();
 
@@ -751,7 +959,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         let activityHTML = `
                             <li>
                                 <span class="activity-time">${now}</span>
-                                <span class="activity-desc">Network scan completed. Found ${deviceTracker.size} devices in ${scanElapsedSeconds}s.</span>
+                                <span class="activity-desc">Network scan completed. Found ${scannedDeviceCount} devices in ${scanElapsedSeconds}s.</span>
                             </li>
                         `;
 
@@ -970,18 +1178,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const runPingBtn = document.getElementById('run-ping-btn');
     const pingInput = document.getElementById('ping-target-input');
     const pingResultsPanel = document.getElementById('ping-results-panel');
-    const metricLatency = document.getElementById('metric-latency');
 
     if (runPingBtn) {
         runPingBtn.addEventListener('click', async () => {
-            const ip = pingInput.value.trim();
+            const ip = pingInput?.value.trim();
             if (!ip) {
                 alert("Please enter a valid IP address.");
                 return;
             }
 
             runPingBtn.disabled = true;
-            runPingBtn.textContent = "Testing...";
+            runPingBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Testing...`;
+            refreshIcons(runPingBtn);
 
             try {
                 const response = await fetch(`${API_BASE_URL}/diagnostics/ping`, {
@@ -993,30 +1201,38 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 if (result.success) {
                     const data = result.data;
-                    pingResultsPanel.style.display = 'block';
+                    if (pingResultsPanel) pingResultsPanel.style.display = 'block';
 
                     document.getElementById('res-status').textContent = data.status.toUpperCase();
                     document.getElementById('res-loss').textContent = `${data.packet_loss_percent}%`;
                     document.getElementById('res-latency').textContent = `${data.avg_latency_ms} ms`;
                     document.getElementById('res-received').textContent = `${data.packets_received}/${data.packets_sent}`;
 
-                    if (metricLatency) metricLatency.innerHTML = `${data.avg_latency_ms} <span class="unit">ms</span>`;
-
                     // Sync the ping test result back to the central device tracker
-                    for (let [mac, device] of deviceTracker.entries()) {
+                    const pingStatus = normalizeDeviceStatus(data.status);
+                    for (const [, device] of deviceTracker.entries()) {
                         if (device.ip_address === ip) {
-                            device.status = data.status.toLowerCase(); // 'reachable' or 'unreachable'
+                            device.status = pingStatus;
+                            if (pingStatus === 'reachable') {
+                                device.seenInCurrentSession = true;
+                                device.missedScans = 0;
+                                device.firstSeen = new Date();
+                            } else {
+                                device.missedScans = Math.max(1, device.missedScans || 1);
+                            }
                             break;
                         }
                     }
-                    renderDevices(); // Forces UI, badges, and progress bars to update immediate    
 
-                    // --- NEW: Force Analytics to recalculate in the background ---
+                    saveInventoryToCache();
+                    renderDevices();
+                    if (document.getElementById('map')?.classList.contains('active')) {
+                        drawNetworkMap();
+                    }
+
                     const historySection = document.getElementById('history');
                     if (historySection && historySection.classList.contains('active')) fetchHistory();
                     loadAnalyticsDashboard();
-                    // -------------------------------------------------------------
-
                 } else {
                     alert("Diagnostic error: " + result.error);
                 }
@@ -1025,7 +1241,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 alert("Failed to connect to Flask diagnostics backend.");
             } finally {
                 runPingBtn.disabled = false;
-                runPingBtn.textContent = "Run Ping Test";
+                runPingBtn.innerHTML = `<i data-lucide="activity" style="width: 14px; height: 14px;"></i> Run Ping Test`;
+                refreshIcons(runPingBtn);
             }
         });
     }
@@ -1357,6 +1574,75 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
+    let pendingStatsDeleteIp = null;
+
+    function openScopedStatsDeleteConfirm(ipAddress) {
+        pendingStatsDeleteIp = ipAddress;
+        const overlay = document.getElementById('stats-delete-confirm');
+        const label = document.getElementById('stats-delete-target-ip');
+        if (label) label.textContent = ipAddress;
+        if (overlay) {
+            overlay.style.display = 'flex';
+            refreshIcons(overlay);
+        }
+    }
+
+    function closeScopedStatsDeleteConfirm() {
+        pendingStatsDeleteIp = null;
+        const overlay = document.getElementById('stats-delete-confirm');
+        if (overlay) overlay.style.display = 'none';
+    }
+
+    document.getElementById('cancel-stats-delete-btn')?.addEventListener('click', closeScopedStatsDeleteConfirm);
+
+    document.getElementById('confirm-stats-delete-btn')?.addEventListener('click', async () => {
+        if (!pendingStatsDeleteIp) return;
+        const targetIp = pendingStatsDeleteIp;
+        const confirmBtn = document.getElementById('confirm-stats-delete-btn');
+        if (confirmBtn) {
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Deleting...';
+        }
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/reports/statistics/${encodeURIComponent(targetIp)}`, {
+                method: 'DELETE'
+            });
+            const data = await res.json();
+            if (data.success) {
+                if (currentSelectedIP === targetIp) {
+                    currentSelectedIP = null;
+                }
+                closeScopedStatsDeleteConfirm();
+                await loadAnalyticsDashboard();
+                fetchHistory();
+            } else {
+                alert('Failed to delete host statistics: ' + (data.error || 'Unknown error'));
+            }
+        } catch (err) {
+            console.error('Failed to delete target IP statistics:', err);
+            alert('Failed to connect to Flask backend to delete host statistics.');
+        } finally {
+            if (confirmBtn) {
+                confirmBtn.disabled = false;
+                confirmBtn.textContent = 'Delete Host';
+            }
+        }
+    });
+
+    function clearAnalyticsCharts() {
+        const labelEl = document.getElementById('trend-target-label');
+        if (labelEl) labelEl.textContent = '(Select target to view)';
+        if (latencyChartInstance) {
+            latencyChartInstance.destroy();
+            latencyChartInstance = null;
+        }
+        if (packetLossChartInstance) {
+            packetLossChartInstance.destroy();
+            packetLossChartInstance = null;
+        }
+    }
+
     async function loadAnalyticsDashboard() {
         const statsBody = document.getElementById('statistics-table-body');
         if (!statsBody) return;
@@ -1366,51 +1652,76 @@ document.addEventListener('DOMContentLoaded', () => {
             const statsResult = await statsRes.json();
 
             if (statsResult.success && statsResult.data.length > 0) {
-                const statsData = statsResult.data;
+                const activeGwIp = window.aurelisGatewayIp
+                    || window.findGatewayDevice?.(Array.from(deviceTracker.values()))?.ip_address
+                    || null;
+
+                const isGatewayIp = (ip) =>
+                    (activeGwIp && ip === activeGwIp) || ip.endsWith('.1') || ip.endsWith('.254');
+
+                // Prioritize Gateway / Router at the top of the list, then highest latency
+                const statsData = [...statsResult.data].sort((a, b) => {
+                    const aGw = isGatewayIp(a.ip_address) ? 1 : 0;
+                    const bGw = isGatewayIp(b.ip_address) ? 1 : 0;
+                    if (aGw !== bGw) return bGw - aGw;
+                    return b.avg_latency - a.avg_latency;
+                });
+
                 statsBody.innerHTML = '';
 
                 statsData.forEach((stat) => {
+                    const colors = getColorForIP(stat.ip_address);
+                    const isGw = isGatewayIp(stat.ip_address);
+                    const gwTagHTML = isGw ? `<span class="stats-gw-badge">GATEWAY</span>` : '';
+
                     const tr = document.createElement('tr');
                     tr.style.cursor = 'pointer';
                     tr.style.transition = 'background-color 0.2s ease, border-left 0.2s ease';
                     tr.dataset.ip = stat.ip_address;
                     tr.dataset.selected = 'false';
 
+                    // Persist each IP's procedural highlight color permanently across refreshes & tab switches
                     tr.innerHTML = `
-                        <td class="font-mono">${stat.ip_address}</td>
-                        <td class="font-mono">${stat.avg_latency} ms</td>
-                        <td class="font-mono">${stat.max_latency} ms</td>
-                        <td class="font-mono">${stat.avg_packet_loss}%</td>
+                        <td class="font-mono stats-ip-cell${isGw ? ' stats-ip-cell--gateway' : ''}" style="color: ${colors.tableHighlight};">
+                            <div class="stats-ip-stack">
+                                ${gwTagHTML}
+                                <span>${stat.ip_address}</span>
+                            </div>
+                        </td>
+                        <td class="font-mono" style="white-space: nowrap;">${stat.avg_latency} ms</td>
+                        <td class="font-mono" style="white-space: nowrap;">${stat.max_latency} ms</td>
+                        <td class="font-mono" style="white-space: nowrap;">${stat.avg_packet_loss}%</td>
+                        <td style="text-align: right;">
+                            <button type="button" class="stats-row-delete-btn" title="Remove target statistics" aria-label="Delete ${stat.ip_address}">&times;</button>
+                        </td>
                     `;
+
+                    tr.querySelector('.stats-row-delete-btn')?.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        openScopedStatsDeleteConfirm(stat.ip_address);
+                    });
 
                     // Hover Effects
                     tr.addEventListener('mouseenter', () => {
-                        if (tr.dataset.selected !== 'true') tr.style.backgroundColor = 'rgba(255, 255, 255, 0.02)';
+                        if (tr.dataset.selected !== 'true') tr.style.backgroundColor = 'rgba(255, 255, 255, 0.03)';
                     });
                     tr.addEventListener('mouseleave', () => {
                         if (tr.dataset.selected !== 'true') tr.style.backgroundColor = 'transparent';
                     });
 
-                    // Click to Select & Render
+                    // Click to Select & Render (preserves IP text colors on all rows)
                     tr.addEventListener('click', () => {
-                        // Reset all rows
                         Array.from(statsBody.children).forEach(row => {
                             row.style.backgroundColor = 'transparent';
                             row.style.borderLeft = 'none';
                             row.dataset.selected = 'false';
                         });
 
-                        // Highlight active row with its unique procedural neon color
-                        const colors = getColorForIP(stat.ip_address);
                         tr.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
                         tr.style.borderLeft = `3px solid ${colors.tableHighlight}`;
-                        tr.children[0].style.color = colors.tableHighlight;
-                        tr.children[0].style.fontWeight = '700';
                         tr.dataset.selected = 'true';
 
-                        // Save the state so the live-refresh doesn't force a jump
                         currentSelectedIP = stat.ip_address;
-
                         renderTrendCharts(stat.ip_address, colors);
                     });
 
@@ -1419,20 +1730,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 window.currentStatsData = statsData;
 
-                // Restore previous selection, or default to the first row
+                // Restore previous selection, or default to the Gateway at the top
                 if (currentSelectedIP) {
                     const targetRow = Array.from(statsBody.children).find(row => row.dataset.ip === currentSelectedIP);
                     if (targetRow) {
                         targetRow.click();
                     } else if (statsBody.firstChild) {
-                        statsBody.firstChild.click(); // Fallback if IP was wiped
+                        statsBody.firstChild.click();
                     }
                 } else if (statsBody.firstChild) {
                     statsBody.firstChild.click();
                 }
 
             } else {
-                statsBody.innerHTML = `<tr><td colspan="4" style="text-align:center; opacity:0.5;">No ping diagnostics recorded yet. Run a ping test first.</td></tr>`;
+                window.currentStatsData = [];
+                clearAnalyticsCharts();
+                statsBody.innerHTML = `<tr><td colspan="5" style="text-align:center; opacity:0.5;">No ping diagnostics recorded yet. Run a ping test first.</td></tr>`;
             }
         } catch (error) {
             console.error("Failed to load analytics:", error);
@@ -1836,6 +2149,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     localStorage.removeItem('aurelis-theme');
                     localStorage.removeItem('aurelis-scan-interval');
                     localStorage.removeItem('aurelis-fx-mode');
+                    localStorage.removeItem(INVENTORY_CACHE_KEY);
 
                     alert("Factory Reset complete. AURELIS will now reload.");
                     window.location.reload(); // Refresh the page to reset all memory states
@@ -2037,24 +2351,39 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.openTopologyInspector = function (device) {
         if (!device) return;
-        inspectedMapDevice = device;
+
+        // Pull the freshest record from deviceTracker in case status/hostname updated after map build
+        const liveDevice = (device.mac_address && deviceTracker.get(device.mac_address)) || device;
+        inspectedMapDevice = liveDevice;
 
         const card = document.getElementById('map-node-inspector');
         if (!card) return;
 
-        const isGateway = window.aurelisGatewayIp && device.ip_address === window.aurelisGatewayIp;
+        const isGateway = (window.aurelisGatewayIp && liveDevice.ip_address === window.aurelisGatewayIp)
+            || liveDevice.ip_address?.endsWith('.1')
+            || liveDevice.ip_address?.endsWith('.254');
+
         document.getElementById('inspector-badge').textContent = isGateway
             ? 'GATEWAY ROUTER'
-            : (device.device_type || 'HOST').toUpperCase();
-        document.getElementById('inspector-title').textContent = device.hostname || device.ip_address || 'Unknown';
-        document.getElementById('inspector-ip').textContent = device.ip_address || '--';
-        document.getElementById('inspector-mac').textContent = device.mac_address || '--';
-        document.getElementById('inspector-vendor').textContent = device.vendor || 'Unknown Vendor';
+            : (liveDevice.device_type || 'HOST').toUpperCase();
+        document.getElementById('inspector-title').textContent = liveDevice.hostname || liveDevice.ip_address || 'Unknown';
+        document.getElementById('inspector-ip').textContent = liveDevice.ip_address || '--';
+        document.getElementById('inspector-mac').textContent = liveDevice.mac_address || '--';
+        document.getElementById('inspector-vendor').textContent = liveDevice.vendor || 'Unknown Vendor';
 
         const statusEl = document.getElementById('inspector-status');
-        const isOnline = (device.status || 'reachable').toLowerCase() === 'reachable';
-        statusEl.textContent = isOnline ? 'REACHABLE' : 'UNREACHABLE';
-        statusEl.style.color = isOnline ? 'var(--color-online, #34D399)' : '#FF6B8B';
+        const normalizedStatus = normalizeDeviceStatus(liveDevice.status);
+
+        if (normalizedStatus === 'reachable') {
+            statusEl.textContent = 'REACHABLE';
+            statusEl.style.color = 'var(--color-online, #34D399)';
+        } else if (normalizedStatus === 'unreachable') {
+            statusEl.textContent = 'UNREACHABLE';
+            statusEl.style.color = '#FFB347';
+        } else {
+            statusEl.textContent = 'OFFLINE';
+            statusEl.style.color = '#91636d';
+        }
 
         card.style.display = 'block';
         refreshIcons(card);
@@ -2067,6 +2396,14 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     document.getElementById('close-inspector-btn')?.addEventListener('click', window.closeTopologyInspector);
+
+    function scrollToDiagnosticPanel(inputEl) {
+        const panel = inputEl?.closest('.panel');
+        if (!panel) return;
+        setTimeout(() => {
+            panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 70);
+    }
 
     document.querySelectorAll('[data-map-action]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -2083,44 +2420,84 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            // Switch to Network Diagnostics tab
+            // Switch to Network Diagnostics tab (automatically resets stale results first)
             document.querySelector('.nav-item[data-target="diagnostics"]')?.click();
 
             if (action === 'ping') {
                 const pingInput = document.getElementById('ping-target-input');
                 if (pingInput) pingInput.value = targetIp;
+                scrollToDiagnosticPanel(pingInput);
                 document.getElementById('run-ping-btn')?.click();
             } else if (action === 'ports') {
                 const portInput = document.getElementById('port-target-input');
                 if (portInput) portInput.value = targetIp;
+                scrollToDiagnosticPanel(portInput);
                 document.getElementById('run-port-scan-btn')?.click();
             } else if (action === 'traceroute') {
                 const trInput = document.getElementById('traceroute-target-input');
                 if (trInput) trInput.value = targetIp;
+                scrollToDiagnosticPanel(trInput);
                 document.getElementById('traceroute-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
             }
         });
     });
 
     // ==========================================
-    // Phase C: Hop-by-Hop Traceroute Diagnostics
+    // Phase C: Hop-by-Hop Traceroute & Diagnostics Reset
     // ==========================================
-    const TRACEROUTE_EMPTY_HTML = `
-        <div class="traceroute-empty-state">
-            Enter a destination IP or domain above to map its hop-by-hop transit path.
-        </div>
-    `;
-
-    function resetTracerouteResults() {
+    function resetTracerouteView() {
+        const trInput = document.getElementById('traceroute-target-input');
+        const trHops = document.getElementById('traceroute-hops-select');
         const summaryBar = document.getElementById('traceroute-summary-bar');
         const timeline = document.getElementById('traceroute-timeline');
-        const input = document.getElementById('traceroute-target-input');
+
+        if (trInput) trInput.value = '';
+        if (trHops) trHops.value = '15';
         if (summaryBar) summaryBar.style.display = 'none';
-        if (timeline) timeline.innerHTML = TRACEROUTE_EMPTY_HTML;
-        if (input) input.value = '';
+        if (timeline) {
+            timeline.innerHTML = `
+                <div class="traceroute-empty-state">
+                    Enter a destination IP or domain above to map its hop-by-hop transit path.
+                </div>
+            `;
+        }
     }
 
-    document.getElementById('close-traceroute-btn')?.addEventListener('click', resetTracerouteResults);
+    function resetDiagnosticsPanels() {
+        // 1. Reset Targeted Ping Test results & restore default active gateway IP
+        const pingPanel = document.getElementById('ping-results-panel');
+        const pingField = document.getElementById('ping-target-input');
+        if (pingPanel) pingPanel.style.display = 'none';
+        ['res-status', 'res-loss', 'res-latency', 'res-received'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = '--';
+        });
+        if (pingField) {
+            const allDevices = Array.from(deviceTracker.values());
+            const gwDevice = window.findGatewayDevice ? window.findGatewayDevice(allDevices) : null;
+            pingField.value = window.aurelisGatewayIp || gwDevice?.ip_address || lastSyncedGatewayIp || '';
+        }
+
+        // 2. Reset TCP Port & Service Scanner results & input
+        const portPanel = document.getElementById('port-results-panel');
+        const portBody = document.getElementById('port-results-body');
+        const portField = document.getElementById('port-target-input');
+        const portMode = document.getElementById('port-scan-mode');
+        if (portPanel) portPanel.style.display = 'none';
+        if (portBody) portBody.innerHTML = '';
+        if (portField) portField.value = '';
+        if (portMode) portMode.value = 'common';
+
+        // 3. Reset Hop-by-Hop Traceroute results & input
+        resetTracerouteView();
+
+        // 4. Close any open IP selector dropdowns
+        document.querySelectorAll('.ip-dropdown-menu.is-open').forEach(menu => {
+            menu.classList.remove('is-open');
+        });
+    }
+
+    document.getElementById('close-traceroute-btn')?.addEventListener('click', resetTracerouteView);
 
     document.querySelectorAll('.traceroute-preset').forEach((presetBtn) => {
         presetBtn.addEventListener('click', () => {
@@ -2207,6 +2584,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     initScrollBellIndicator();
+
+    // Hydrate persistent Device Inventory immediately (works both online and when Flask is stopped)
+    hydratePersistentInventory();
 
     // Execute the fetch immediately when the app loads
     fetchNetworkInfo();

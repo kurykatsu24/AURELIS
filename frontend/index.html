@@ -192,6 +192,7 @@
                     <div class="combined-right-column">
 
                         <!-- Semi-Donut Device Status -->
+                        <!-- Semi-Donut Device Status -->
                         <div class="panel status-panel">
                             <div class="panel-header">
                                 <h3 class="panel-title">Device Status</h3>
@@ -202,11 +203,11 @@
                                 <!-- Floating Data Labels (Updated via JS) -->
                                 <div class="donut-label reachable-label">
                                     <span class="donut-label-value" id="donut-val-reachable">0</span>
-                                    <span class="donut-label-sub">devices</span>
+                                    <span class="donut-label-sub">reachable</span>
                                 </div>
                                 <div class="donut-label unreachable-label">
                                     <span class="donut-label-value" id="donut-val-unreachable">0</span>
-                                    <span class="donut-label-sub">devices</span>
+                                    <span class="donut-label-sub">unreachable</span>
                                 </div>
                             </div>
                             <div class="donut-legend">
@@ -214,7 +215,7 @@
                                     <span class="legend-dot" style="background: var(--color-online);"></span> Reachable
                                 </div>
                                 <div class="legend-item">
-                                    <span class="legend-dot" style="background: var(--color-offline);"></span>
+                                    <span class="legend-dot" style="background: var(--color-unreachable);"></span>
                                     Unreachable
                                 </div>
                             </div>
@@ -271,7 +272,8 @@
                 <header class="page-header">
                     <div>
                         <h2 class="page-title">Device Inventory</h2>
-                        <p class="page-description">Complete list of discovered network devices and hardware profiles.
+                        <p class="page-description">Complete persistent register of discovered network devices and
+                            hardware profiles.
                         </p>
                     </div>
                 </header>
@@ -285,11 +287,14 @@
                                     <th>MAC Address</th>
                                     <th>Timestamp</th>
                                     <th>Status</th>
-                                    <th style="text-align: right;">Verify</th>
+                                    <th style="text-align: right;">Actions</th>
                                 </tr>
                             </thead>
                             <tbody id="full-inventory-body">
-                                <!-- Populated dynamically by main.js with all devices -->
+                                <tr>
+                                    <td colspan="6" style="text-align:center; opacity:0.5;">No devices discovered yet.
+                                        Run a network scan to populate inventory.</td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -488,14 +493,28 @@
                     </div>
                 </header>
                 <div class="panel chart-panel map-panel">
-                    <!-- Top-Left Router Connection Banner -->
-                    <div class="map-hud-banner" id="map-gateway-banner">
-                        <span class="map-hud-dot"></span>
-                        <span>All nodes connected to Router: <strong id="map-router-name">Detecting...</strong> <span
-                                id="map-router-ip" class="font-mono" style="opacity: 0.7;"></span></span>
-                        <button id="edit-router-btn" class="map-hud-edit-btn" title="Rename Router / Gateway">
-                            <i data-lucide="pencil" style="width: 12px; height: 12px;"></i>
-                        </button>
+                    <!-- Top-Left Router Banner & Live / All Filter Controls -->
+                    <div class="map-hud-top-left">
+                        <div class="map-hud-banner" id="map-gateway-banner">
+                            <span class="map-hud-dot"></span>
+                            <span>Router: <strong id="map-router-name">Detecting...</strong> <span id="map-router-ip"
+                                    class="font-mono" style="opacity: 0.7;"></span></span>
+                            <button id="edit-router-btn" class="map-hud-edit-btn" title="Rename Router / Gateway">
+                                <i data-lucide="pencil" style="width: 12px; height: 12px;"></i>
+                            </button>
+                        </div>
+
+                        <div class="map-hud-filter-bar" role="group" aria-label="Topology Node Filter">
+                            <button type="button" id="map-filter-live" class="map-filter-btn active"
+                                data-map-filter="live">
+                                <span class="filter-dot live"></span> Live (<span id="map-count-live">0</span>)
+                            </button>
+                            <button type="button" id="map-filter-all" class="map-filter-btn" data-map-filter="all">
+                                All (<span id="map-count-all">0</span>)
+                            </button>
+                            <span id="map-threshold-badge" class="map-threshold-pill font-mono"
+                                style="display: none;"></span>
+                        </div>
                     </div>
 
                     <!-- Top-Right Device Color-Coding Legend -->
@@ -650,9 +669,9 @@
                     </div>
                 </header>
 
-                <div class="dashboard-grid">
+                <div class="dashboard-grid reports-grid">
                     <!-- Charts Column -->
-                    <div style="grid-column: 1 / 2; display: flex; flex-direction: column; gap: 24px;">
+                    <div class="reports-charts-col">
                         <div class="panel">
                             <div
                                 style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 16px;">
@@ -675,28 +694,59 @@
                     </div>
 
                     <!-- Statistics Data Table Column -->
-                    <div class="panel" style="grid-column: 2 / 3;">
+                    <div class="panel host-stats-panel" id="host-stats-panel">
                         <h3 class="panel-title" style="margin-bottom: 4px;">Host Performance Statistics</h3>
                         <p style="font-size: 11px; color: var(--color-text-secondary); margin-bottom: 16px;">All-time
                             historical averages across manual and automated diagnostics. Click a row to view its
                             timeline.</p>
-                        <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
-                            <table class="data-table">
+                        <div class="table-responsive host-stats-scroll">
+                            <table class="data-table host-stats-table">
+                                <colgroup>
+                                    <col style="width: 37%;">
+                                    <col style="width: 19%;">
+                                    <col style="width: 19%;">
+                                    <col style="width: 16%;">
+                                    <col style="width: 9%;">
+                                </colgroup>
                                 <thead>
                                     <tr>
                                         <th>Target IP</th>
-                                        <th>Avg Latency</th>
-                                        <th>Max Latency</th>
-                                        <th>Loss</th>
+                                        <th title="Average Latency">Avg</th>
+                                        <th title="Maximum Latency">Max</th>
+                                        <th title="Packet Loss">Loss</th>
+                                        <th style="text-align: right;"></th>
                                     </tr>
                                 </thead>
                                 <tbody id="statistics-table-body">
                                     <tr>
-                                        <td colspan="4" style="text-align:center; opacity:0.5;">Awaiting diagnostic
+                                        <td colspan="5" style="text-align:center; opacity:0.5;">Awaiting diagnostic
                                             data...</td>
                                     </tr>
                                 </tbody>
                             </table>
+                        </div>
+
+                        <!-- Scoped Inline Confirmation Overlay (Host Performance Statistics Only) -->
+                        <div id="stats-delete-confirm" class="scoped-confirm-overlay" style="display: none;">
+                            <div class="scoped-confirm-card">
+                                <div class="scoped-confirm-icon">
+                                    <i data-lucide="trash-2" style="width: 18px; height: 18px;"></i>
+                                </div>
+                                <h4 style="margin: 0 0 6px 0; font-size: 14px;">Remove Target Statistics?</h4>
+                                <p
+                                    style="font-size: 12px; color: var(--color-text-secondary); margin: 0 0 16px 0; line-height: 1.5;">
+                                    Delete <strong id="stats-delete-target-ip" class="font-mono"
+                                        style="color: var(--color-text-primary);">--</strong> from Host Performance
+                                    Statistics and its linked entries in Recent Ping Diagnostics?
+                                </p>
+                                <div style="display: flex; justify-content: center; gap: 10px;">
+                                    <button type="button" id="cancel-stats-delete-btn" class="btn-glass"
+                                        style="padding: 7px 14px;">Cancel</button>
+                                    <button type="button" id="confirm-stats-delete-btn"
+                                        class="btn-glass btn-glass-critical" style="padding: 7px 14px;">Delete
+                                        Host</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

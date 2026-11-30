@@ -5,7 +5,7 @@ from flask import Flask, jsonify, request, Response
 from flask_cors import CORS
 from backend.feature_modules.network_discovery import get_local_network_info, get_cached_network_info, discover_devices
 from backend.feature_modules.diagnostics import run_ping, run_traceroute
-from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection
+from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection, get_persistent_inventory, delete_inventory_device, delete_ping_logs_for_ip
 from backend.feature_modules.device_classifier import classify_device
 from backend.feature_modules.port_scanner import (
     audit_network_ports, detect_arp_spoofing, scan_host_ports,)
@@ -557,6 +557,33 @@ def diagnostic_traceroute():
         return jsonify({"success": True, "data": result}), 200
     except Exception as exc:
         return jsonify({"success": False, "error": str(exc)}), 500
+
+@app.route('/api/devices/inventory', methods=['GET'])
+def api_get_persistent_inventory():
+    try:
+        devices = get_persistent_inventory()
+        return jsonify({"success": True, "devices": devices})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/devices/inventory/<path:mac_address>', methods=['DELETE'])
+def api_delete_inventory_device(mac_address):
+    try:
+        delete_inventory_device(mac_address)
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/reports/statistics/<path:ip_address>', methods=['DELETE'])
+def api_delete_host_statistics(ip_address):
+    try:
+        deleted = delete_ping_logs_for_ip(ip_address)
+        return jsonify({"success": True, "deleted_count": deleted})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+        
 
 if __name__ == '__main__':
     app.run(host='127.0.0.1', port=5000, debug=True, use_reloader=False)
