@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-role="guest">
 
 <head>
     <meta charset="UTF-8">
@@ -43,17 +43,28 @@
     <!-- Top Navigation -->
     <header class="top-nav">
         <div class="brand-container">
-            <h1 class="logo-text">AURELIS</h1>
-            <span class="brand-subtitle">
-                NETWORK INTELLIGENCE <span class="nav-separator">|</span>
-                <span id="gateway-ip-display">Connecting...</span>
-            </span>
+            <div class="brand-stack">
+                <h1 class="logo-text">AURELIS</h1>
+                <span class="brand-subtitle">AUTOMATED REAL-TIME LAN INTELLIGENCE SYSTEM</span>
+            </div>
+            <span class="nav-subnet-badge" id="gateway-ip-display">Connecting...</span>
         </div>
 
         <div class="nav-status">
             <button id="theme-toggle" class="theme-btn" title="Toggle Theme">
                 <i data-lucide="moon" id="theme-icon"></i>
             </button>
+
+            <div class="auth-nav-cluster">
+                <span id="auth-role-pill" class="auth-role-pill is-guest">
+                    <i data-lucide="eye" style="width: 12px; height: 12px;"></i>
+                    <span id="auth-role-label">GENERAL USER</span>
+                </span>
+                <button type="button" id="auth-nav-btn" class="theme-btn auth-nav-btn" title="Switch Role or Sign In">
+                    <i data-lucide="key-round" style="width: 13px; height: 13px;"></i>
+                    <span id="auth-nav-btn-text">Admin Login</span>
+                </button>
+            </div>
 
             <div class="status-indicator">
                 <span class="status-dot online"></span>
@@ -251,7 +262,7 @@
                                         <th>MAC Address</th>
                                         <th>Timestamp</th>
                                         <th>Status</th>
-                                        <th style="text-align: right;">Verify</th>
+                                        <th style="text-align: right;" data-admin-only="true">Verify</th>
                                     </tr>
                                 </thead>
                                 <tbody id="device-table-body">
@@ -287,7 +298,7 @@
                                     <th>MAC Address</th>
                                     <th>Timestamp</th>
                                     <th>Status</th>
-                                    <th style="text-align: right;">Actions</th>
+                                    <th style="text-align: right;" data-admin-only="true">Actions</th>
                                 </tr>
                             </thead>
                             <tbody id="full-inventory-body">
@@ -426,7 +437,7 @@
                         <select id="port-scan-mode" class="panel-select"
                             style="width: auto; min-width: 220px; padding: 10px 14px;">
                             <option value="common">Quick Audit (17 Common Ports)</option>
-                            <option value="extended">Deep Scan (Ports 1 – 1024)</option>
+                            <option value="extended" data-admin-only="true">Deep Scan (Ports 1 – 1024)</option>
                         </select>
                         <button id="run-port-scan-btn" class="btn-glass btn-glass-accent">
                             <i data-lucide="radar" style="width: 14px; height: 14px;"></i> Scan Ports
@@ -540,7 +551,8 @@
                             <span class="map-hud-dot"></span>
                             <span>Router: <strong id="map-router-name">Detecting...</strong> <span id="map-router-ip"
                                     class="font-mono" style="opacity: 0.7;"></span></span>
-                            <button id="edit-router-btn" class="map-hud-edit-btn" title="Rename Router / Gateway">
+                            <button id="edit-router-btn" class="map-hud-edit-btn" data-admin-only="true"
+                                title="Rename Router / Gateway">
                                 <i data-lucide="pencil" style="width: 12px; height: 12px;"></i>
                             </button>
                         </div>
@@ -622,13 +634,13 @@
                             <button type="button" class="btn-glass" data-map-action="traceroute">
                                 <i data-lucide="route" style="width: 13px; height: 13px;"></i> Trace Route
                             </button>
-                            <button type="button" class="btn-glass" data-map-action="inventory">
+                            <button type="button" class="btn-glass" data-map-action="inventory" data-admin-only="true">
                                 <i data-lucide="shield-check" style="width: 13px; height: 13px;"></i> Edit / Trust
                             </button>
                         </div>
 
                         <!-- Single-Host Traffic Control & Router Guest Mode -->
-                        <div id="inspector-traffic-controls" class="map-inspector-traffic">
+                        <div id="inspector-traffic-controls" class="map-inspector-traffic" data-admin-only="true">
                             <div class="traffic-section-label font-mono">TRAFFIC CONTROL &amp; GUEST MODE</div>
 
                             <div class="traffic-control-row">
@@ -680,7 +692,8 @@
                         <button id="export-csv-btn" class="btn-glass" style="white-space: nowrap;">
                             <i data-lucide="download" style="width: 14px; height: 14px;"></i> Export CSV
                         </button>
-                        <button id="clear-history-btn" class="btn-glass btn-glass-warning" style="white-space: nowrap;">
+                        <button id="clear-history-btn" class="btn-glass btn-glass-warning" data-admin-only="true"
+                            style="white-space: nowrap;">
                             <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i> Clear History
                         </button>
                     </div>
@@ -792,7 +805,7 @@
                                         <th title="Average Latency">Avg</th>
                                         <th title="Maximum Latency">Max</th>
                                         <th title="Packet Loss">Loss</th>
-                                        <th style="text-align: right;"></th>
+                                        <th style="text-align: right;" data-admin-only="true"></th>
                                     </tr>
                                 </thead>
                                 <tbody id="statistics-table-body">
@@ -1063,8 +1076,55 @@
                         </div>
                     </div>
 
+                    <!-- Session & Role Access Control (Visible to All) -->
+                    <div class="panel" style="grid-column: 1 / -1;">
+                        <h3 class="panel-title" style="margin-bottom: 12px; color: var(--color-pink);">
+                            <i data-lucide="shield" class="icon-sm" style="margin-right: 8px;"></i> Access Control &amp;
+                            Session
+                        </h3>
+                        <div
+                            style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;">
+                            <div>
+                                <strong id="settings-session-role" style="display: block; margin-bottom: 4px;">Active
+                                    Tier: General User (Read-Only)</strong>
+                                <span id="settings-session-desc"
+                                    style="font-size: 12px; color: var(--color-text-secondary);">
+                                    Passive monitoring and basic diagnostics enabled. Active ARP blocking, QoS
+                                    throttling, and database mutations are locked.
+                                </span>
+                            </div>
+                            <button type="button" id="settings-auth-switch-btn" class="btn-glass btn-glass-accent">
+                                <i data-lucide="key-round" style="width: 14px; height: 14px;"></i> Elevate to
+                                Administrator
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Admin Password Rotation (Admin Only) -->
+                    <div class="panel" data-admin-only="true" style="grid-column: 1 / -1;">
+                        <h3 class="panel-title" style="margin-bottom: 14px; color: var(--color-pink);">
+                            <i data-lucide="lock" class="icon-sm" style="margin-right: 8px;"></i> Administrator
+                            Credentials
+                        </h3>
+                        <form id="admin-password-form"
+                            style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                            <input type="password" id="current-admin-pw" class="panel-select"
+                                placeholder="Current Password" required
+                                style="flex: 1; min-width: 180px; padding: 10px 12px;">
+                            <input type="password" id="new-admin-pw" class="panel-select"
+                                placeholder="New Password (min 6 chars)" required
+                                style="flex: 1; min-width: 180px; padding: 10px 12px;">
+                            <button type="submit" id="save-admin-pw-btn" class="btn-glass btn-glass-accent">
+                                Update Password
+                            </button>
+                        </form>
+                        <p id="admin-pw-feedback" class="font-mono"
+                            style="font-size: 11.5px; margin-top: 10px; display: none;"></p>
+                    </div>
+
                     <!-- Danger Zone -->
-                    <div class="panel" style="grid-column: 1 / -1; border-color: rgba(255, 60, 60, 0.3);">
+                    <div class="panel" data-admin-only="true"
+                        style="grid-column: 1 / -1; border-color: rgba(255, 60, 60, 0.3);">
                         <h3 class="panel-title" style="margin-bottom: 16px; color: #ff3c3c;">
                             <i data-lucide="alert-triangle" class="icon-sm" style="margin-right: 8px;"></i> Danger Zone
                         </h3>
@@ -1153,6 +1213,84 @@
             <path d="M 32 8 C 32 30, 5 38, 5 55 C 5 72, 32 80, 32 102" stroke="#FFD1DC" stroke-width="2.5"
                 stroke-linecap="round" />
         </svg>
+    </div>
+
+    <!-- AURELIS Appliance Auth Gate (First-Boot Root Claim / Admin Login / General User) -->
+    <div id="aurelis-auth-gate" class="auth-gate-backdrop" style="display: none;">
+        <div class="auth-gate-card">
+            <div class="auth-gate-header">
+                <div class="auth-brand-row">
+                    <span class="auth-logo">AURELIS</span>
+                    <span class="auth-tag font-mono">LOCAL APPLIANCE SECURITY</span>
+                </div>
+                <button type="button" id="close-auth-gate-btn" class="map-hud-edit-btn" style="display: none;"
+                    aria-label="Close">
+                    <i data-lucide="x" style="width: 15px; height: 15px;"></i>
+                </button>
+            </div>
+
+            <div id="auth-error-banner" class="auth-error-banner" style="display: none;"></div>
+
+            <!-- View 1: First-Boot Root Admin Claim -->
+            <form id="auth-setup-form" style="display: none;">
+                <h3 style="font-size: 16px; margin-bottom: 6px;">Initialize Root Administrator</h3>
+                <p style="font-size: 12px; color: var(--color-text-secondary); margin-bottom: 18px;">
+                    First-boot setup detected. Claim the local administrator account to protect active traffic controls,
+                    device trust verification, and database records.
+                </p>
+
+                <label class="auth-field-label">Administrator Username</label>
+                <input type="text" id="setup-username" class="panel-select auth-input" placeholder="e.g., admin"
+                    autocomplete="username" required>
+
+                <label class="auth-field-label">Master Password</label>
+                <input type="password" id="setup-password" class="panel-select auth-input"
+                    placeholder="Minimum 6 characters" autocomplete="new-password" required>
+
+                <label class="auth-field-label">Confirm Password</label>
+                <input type="password" id="setup-password-confirm" class="panel-select auth-input"
+                    placeholder="Re-enter password" autocomplete="new-password" required>
+
+                <button type="submit" id="auth-setup-submit" class="btn-glass btn-glass-accent"
+                    style="width: 100%; margin-top: 6px; padding: 11px;">
+                    <i data-lucide="shield-check" style="width: 15px; height: 15px;"></i> Claim Root Admin &amp; Enter
+                </button>
+
+                <div class="auth-divider"><span>OR</span></div>
+
+                <button type="button" class="btn-glass auth-guest-continue-btn" style="width: 100%; padding: 10px;">
+                    <i data-lucide="eye" style="width: 14px; height: 14px;"></i> Continue as General User (Read-Only)
+                </button>
+            </form>
+
+            <!-- View 2: Standard Admin Sign In / General User Gate -->
+            <form id="auth-login-form" style="display: none;">
+                <h3 style="font-size: 16px; margin-bottom: 6px;">Select Access Tier</h3>
+                <p style="font-size: 12px; color: var(--color-text-secondary); margin-bottom: 18px;">
+                    Sign in with Administrator credentials for full network defense controls, or enter General User mode
+                    for passive monitoring.
+                </p>
+
+                <label class="auth-field-label">Administrator Username</label>
+                <input type="text" id="login-username" class="panel-select auth-input" placeholder="Admin username"
+                    autocomplete="username" required>
+
+                <label class="auth-field-label">Password</label>
+                <input type="password" id="login-password" class="panel-select auth-input" placeholder="••••••••"
+                    autocomplete="current-password" required>
+
+                <button type="submit" id="auth-login-submit" class="btn-glass btn-glass-accent"
+                    style="width: 100%; margin-top: 6px; padding: 11px;">
+                    <i data-lucide="key-round" style="width: 15px; height: 15px;"></i> Sign In as Administrator
+                </button>
+
+                <div class="auth-divider"><span>OR</span></div>
+
+                <button type="button" class="btn-glass auth-guest-continue-btn" style="width: 100%; padding: 10px;">
+                    <i data-lucide="eye" style="width: 14px; height: 14px;"></i> Continue as General User (Read-Only)
+                </button>
+            </form>
+        </div>
     </div>
 
 

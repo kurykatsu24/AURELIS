@@ -201,7 +201,8 @@ h5 {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0 24px;
+    gap: 16px;
+    padding: 0 20px;
     position: fixed;
     top: 0;
     width: 100%;
@@ -210,44 +211,82 @@ h5 {
 
 .brand-container {
     display: flex;
-    align-items: baseline;
+    flex-direction: row;
+    align-items: center;
     gap: 16px;
+    min-width: 0;
+    flex: 1 1 auto;
 }
 
-.nav-separator {
-    margin: 0 8px;
-    opacity: 0.5;
+.brand-stack {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 2px;
+    flex-shrink: 0;
 }
 
 .logo-text {
     font-size: 20px;
-    font-weight: 600;
-    letter-spacing: 1px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    line-height: 1.05;
 }
 
 .brand-subtitle {
-    font-size: 10px;
+    font-size: 9px;
+    line-height: 1.2;
     color: var(--color-text-secondary);
-    letter-spacing: 1px;
+    letter-spacing: 0.45px;
+    white-space: nowrap;
+}
+
+.nav-subnet-badge {
+    font-size: 10.5px;
+    color: var(--color-text-primary);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--color-border);
+    border-left: 2px solid var(--color-pink);
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+[data-theme="light"] .nav-subnet-badge {
+    background: rgba(0, 0, 0, 0.03);
+}
+
+@media (max-width: 1320px) {
+    .status-indicator .status-text {
+        display: none;
+    }
 }
 
 .nav-status {
     display: flex;
-    gap: 24px;
+    gap: 14px;
     align-items: center;
-    font-size: 12px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .status-indicator {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .status-dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
+    flex-shrink: 0;
 }
 
 .status-dot.online {
@@ -260,6 +299,8 @@ h5 {
     align-items: center;
     gap: 6px;
     color: var(--color-text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .icon-sm {
@@ -2183,4 +2224,167 @@ body,
     background: rgba(255, 179, 71, 0.16);
     color: #FFB347;
     border: 1px solid rgba(255, 179, 71, 0.45);
+}
+
+/* ==========================================================================
+   Appliance RBAC Role Enforcement & Tech Noir Auth Gate
+   ========================================================================== */
+[data-role="guest"] [data-admin-only="true"] {
+    display: none !important;
+}
+
+.auth-nav-cluster {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.auth-role-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-family: var(--font-data);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.auth-role-pill.is-admin {
+    color: var(--color-pink);
+    background: rgba(234, 123, 148, 0.14);
+    border: 1px solid rgba(234, 123, 148, 0.45);
+    box-shadow: 0 0 12px rgba(234, 123, 148, 0.2);
+}
+
+.auth-role-pill.is-guest {
+    color: var(--color-online);
+    background: rgba(81, 167, 248, 0.1);
+    border: 1px solid rgba(81, 167, 248, 0.35);
+}
+
+.auth-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    font-family: var(--font-data);
+    font-size: 11px;
+    padding: 5px 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+@media (max-width: 1200px) {
+    .status-indicator .status-text {
+        display: none;
+    }
+}
+
+.auth-gate-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    background: rgba(8, 9, 12, 0.86);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    animation: fadeIn 0.22s ease;
+}
+
+[data-theme="light"] .auth-gate-backdrop {
+    background: rgba(244, 245, 248, 0.88);
+}
+
+.auth-gate-card {
+    width: 100%;
+    max-width: 440px;
+    background: var(--color-bg-secondary);
+    border: 1px solid rgba(234, 123, 148, 0.48);
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72), 0 0 32px rgba(234, 123, 148, 0.14);
+    border-radius: 12px;
+    padding: 28px;
+}
+
+.auth-gate-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 14px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.auth-brand-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+}
+
+.auth-logo {
+    font-family: var(--font-heading);
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+.auth-tag {
+    font-size: 9.5px;
+    color: var(--color-pink);
+    letter-spacing: 0.6px;
+}
+
+.auth-field-label {
+    display: block;
+    font-size: 11.5px;
+    color: var(--color-text-secondary);
+    margin-bottom: 6px;
+}
+
+.auth-input {
+    width: 100%;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    background: var(--color-bg-main);
+}
+
+.auth-divider {
+    position: relative;
+    text-align: center;
+    margin: 16px 0;
+}
+
+.auth-divider::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 1px;
+    background: var(--color-border);
+}
+
+.auth-divider span {
+    position: relative;
+    padding: 0 10px;
+    background: var(--color-bg-secondary);
+    font-size: 10.5px;
+    color: var(--color-text-secondary);
+}
+
+.auth-error-banner {
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #FF6B8B;
+    background: rgba(225, 29, 72, 0.15);
+    border: 1px solid rgba(255, 77, 109, 0.45);
 }
