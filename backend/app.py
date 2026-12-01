@@ -1,13 +1,17 @@
 import concurrent.futures
 import ipaddress
 import json
+import os
+import secrets
 import threading
 import time
+from functools import wraps
 from flask import Flask, jsonify, request, Response, stream_with_context
 from flask_cors import CORS
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from backend.feature_modules.network_discovery import get_local_network_info, get_cached_network_info, discover_devices
 from backend.feature_modules.diagnostics import run_ping, run_traceroute, run_single_probe
-from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection, get_persistent_inventory, delete_inventory_device, delete_ping_logs_for_ip
+from backend.database.db import init_db, log_scan, log_ping, get_recent_scans, get_recent_pings, clear_all_history, get_all_scans_for_export, get_all_pings_for_export, get_latest_scan_devices, get_network_statistics, get_device_registry_map, upsert_device_registry, get_db_connection, get_persistent_inventory, delete_inventory_device, delete_ping_logs_for_ip, has_admin_user, create_admin_user, verify_admin_credentials, update_admin_password
 from backend.feature_modules.device_classifier import classify_device
 from backend.feature_modules.port_scanner import (
     audit_network_ports, detect_arp_spoofing, scan_host_ports,)
@@ -19,6 +23,143 @@ app = Flask(__name__)
 # Enable CORS for all routes so the standalone frontend can access the API
 CORS(app)
 init_db() # Creates the aurelis.db file and tables if they don't exist
+
+# --- APPLIANCE MODEL AUTHENTICATION & RBAC ---
+TOKEN_MAX_AGE_SECONDS = 60 * 60 * 8  # 8-hour admin session
+SECRET_KEY_PATH = os.path.join(os.path.dirname(__file__), 'backend', 'database', '.aurelis_secret')
+
+def _load_or_create_secret() -> str:
+    os.makedirs(os.path.dirname(SECRET_KEY_PATH), exist_ok=True)
+    if os.path.exists(SECRET_KEY_PATH):
+        with open(SECRET_KEY_PATH, 'r', encoding='utf-8') as f:
+            key = f.read().strip()
+            if key:
+                return key
+    key = secrets.token_hex(32)
+    with open(SECRET_KEY_PATH, 'w', encoding='utf-8') as f:
+        f.write(key)
+    return key
+
+app.config['SECRET_KEY'] = _load_or_create_secret()
+_auth_serializer = URLSafeTimedSerializer(app.config['SECRET_KEY'], salt='aurelis-rbac-v1')
+
+def _generate_auth_token(user: dict) -> str:
+    return _auth_serializer.dumps({
+        "id": user["id"],
+        "username": user["username"],
+        "role": user["role"]
+    })
+
+def _decode_auth_token(token: str) -> dict | None:
+    if not token:
+        return None
+    try:
+        data = _auth_serializer.loads(token, max_age=TOKEN_MAX_AGE_SECONDS)
+        if data.get("role") == "admin":
+            return data
+    except (BadSignature, SignatureExpired):
+        return None
+    return None
+
+def get_current_auth_user() -> dict | None:
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        return _decode_auth_token(token)
+    return None
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        user = get_current_auth_user()
+        if not user:
+            return jsonify({
+                "success": False,
+                "error": "Administrator authentication required for this action.",
+                "auth_required": True
+            }), 401
+        if user.get("role") != "admin":
+            return jsonify({
+                "success": False,
+                "error": "Insufficient privileges. Administrator role required."
+            }), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+@app.route('/api/auth/status', methods=['GET'])
+def auth_status():
+    """Returns first-boot setup state and active session role."""
+    setup_needed = not has_admin_user()
+    user = get_current_auth_user()
+    if user:
+        return jsonify({
+            "success": True,
+            "setup_required": setup_needed,
+            "authenticated": True,
+            "role": user["role"],
+            "username": user["username"]
+        }), 200
+    return jsonify({
+        "success": True,
+        "setup_required": setup_needed,
+        "authenticated": False,
+        "role": "guest",
+        "username": "General User"
+    }), 200
+
+@app.route('/api/auth/setup', methods=['POST'])
+def auth_setup():
+    """One-time first-boot root Admin claim."""
+    payload = request.get_json(silent=True) or {}
+    username = payload.get("username", "")
+    password = payload.get("password", "")
+    try:
+        user = create_admin_user(username, password)
+        token = _generate_auth_token(user)
+        return jsonify({
+            "success": True,
+            "token": token,
+            "role": user["role"],
+            "username": user["username"]
+        }), 201
+    except ValueError as err:
+        return jsonify({"success": False, "error": str(err)}), 400
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
+
+@app.route('/api/auth/login', methods=['POST'])
+def auth_login():
+    """Authenticate an Administrator and issue a signed session token."""
+    payload = request.get_json(silent=True) or {}
+    username = payload.get("username", "")
+    password = payload.get("password", "")
+    user = verify_admin_credentials(username, password)
+    if not user:
+        return jsonify({"success": False, "error": "Invalid administrator credentials."}), 401
+    token = _generate_auth_token(user)
+    return jsonify({
+        "success": True,
+        "token": token,
+        "role": user["role"],
+        "username": user["username"]
+    }), 200
+
+@app.route('/api/auth/password', methods=['POST'])
+@admin_required
+def auth_change_password():
+    """Allow an authenticated Administrator to rotate their password."""
+    user = get_current_auth_user()
+    payload = request.get_json(silent=True) or {}
+    current_pw = payload.get("current_password", "")
+    new_pw = payload.get("new_password", "")
+    try:
+        updated = update_admin_password(user["username"], current_pw, new_pw)
+        if not updated:
+            return jsonify({"success": False, "error": "Current password is incorrect."}), 401
+        return jsonify({"success": True, "message": "Administrator password updated."}), 200
+    except ValueError as err:
+        return jsonify({"success": False, "error": str(err)}), 400
+# ----------------------------------------------
 
 # --- BACKGROUND SCANNER DAEMON ---
 latest_scan_cache = {
@@ -173,6 +314,7 @@ def get_devices():
         }), 200
 
 @app.route('/api/devices/registry', methods=['POST'])
+@admin_required
 def update_device_registry():
     """Save custom alias, device type override, and trusted status for a MAC address."""
     from flask import request
@@ -356,6 +498,12 @@ def run_port_scan():
     ip_address = (payload.get("ip_address") or "").strip()
     mode = (payload.get("mode") or "common").strip().lower()
 
+    if mode == "extended" and not get_current_auth_user():
+        return jsonify({
+            "success": False,
+            "error": "Deep port scans (1–1024) require Administrator privileges."
+        }), 403
+
     if not ip_address:
         return jsonify({"success": False, "error": "Target IP address is required."}), 400
 
@@ -382,6 +530,7 @@ def history_pings():
         return jsonify({"success": False, "error": str(e)}), 500
 
 @app.route('/api/history/clear', methods=['POST'])
+@admin_required
 def clear_history():
     try:
         clear_all_history()
@@ -734,6 +883,7 @@ def api_get_persistent_inventory():
 
 
 @app.route('/api/devices/inventory/<path:mac_address>', methods=['DELETE'])
+@admin_required
 def api_delete_inventory_device(mac_address):
     try:
         delete_inventory_device(mac_address)
@@ -743,6 +893,7 @@ def api_delete_inventory_device(mac_address):
 
 
 @app.route('/api/reports/statistics/<path:ip_address>', methods=['DELETE'])
+@admin_required
 def api_delete_host_statistics(ip_address):
     try:
         deleted = delete_ping_logs_for_ip(ip_address)
@@ -758,6 +909,7 @@ def traffic_status():
 
 
 @app.route("/api/traffic/policy", methods=["POST"])
+@admin_required
 def set_traffic_policy():
     """Apply Single-Host Block or Router Guest Mode (Token-Bucket QoS + LAN Isolation)."""
     payload = request.get_json(silent=True) or {}
@@ -801,6 +953,7 @@ def set_traffic_policy():
 
 
 @app.route("/api/traffic/policy/<path:mac_address>", methods=["DELETE"])
+@admin_required
 def delete_traffic_policy(mac_address):
     """Unblock or disable Guest Mode and send immediate restorative ARP packets."""
     try:

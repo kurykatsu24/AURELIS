@@ -166,6 +166,279 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
+    // ==========================================
+    // Appliance Model Auth & RBAC State Manager
+    // ==========================================
+    const AUTH_TOKEN_KEY = 'aurelis-auth-token';
+    const AUTH_ROLE_KEY = 'aurelis-auth-role';
+    const AUTH_USER_KEY = 'aurelis-auth-user';
+
+    let currentAuthRole = sessionStorage.getItem(AUTH_ROLE_KEY) || 'guest';
+    let currentAuthUsername = sessionStorage.getItem(AUTH_USER_KEY) || 'General User';
+    let isSetupRequired = false;
+
+    // Automatically attach Bearer token to all Flask API requests & handle 401 expiry
+    const _nativeFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+        const urlStr = typeof input === 'string' ? input : (input?.url || '');
+        if (!DESIGN_MODE && urlStr.startsWith(API_BASE_URL)) {
+            const token = sessionStorage.getItem(AUTH_TOKEN_KEY);
+            const headers = new Headers(init.headers || {});
+            if (token && !headers.has('Authorization')) {
+                headers.set('Authorization', `Bearer ${token}`);
+            }
+            const response = await _nativeFetch(input, { ...init, headers });
+
+            if (response.status === 401 && !urlStr.includes('/auth/login')) {
+                sessionStorage.removeItem(AUTH_TOKEN_KEY);
+                applyRoleUIState('guest', 'General User', false);
+                openAuthGate(false, 'Administrator session expired or unauthorized. Please sign in again.');
+            }
+            return response;
+        }
+        return _nativeFetch(input, init);
+    };
+
+    function showAuthError(msg) {
+        const banner = document.getElementById('auth-error-banner');
+        if (!banner) return;
+        if (!msg) {
+            banner.style.display = 'none';
+            banner.textContent = '';
+        } else {
+            banner.textContent = msg;
+            banner.style.display = 'block';
+        }
+    }
+
+    function openAuthGate(allowDismiss = true, errorMsg = '') {
+        const gate = document.getElementById('aurelis-auth-gate');
+        const setupForm = document.getElementById('auth-setup-form');
+        const loginForm = document.getElementById('auth-login-form');
+        const closeBtn = document.getElementById('close-auth-gate-btn');
+        if (!gate) return;
+
+        showAuthError(errorMsg);
+        if (setupForm) setupForm.style.display = isSetupRequired ? 'block' : 'none';
+        if (loginForm) loginForm.style.display = isSetupRequired ? 'none' : 'block';
+        if (closeBtn) closeBtn.style.display = allowDismiss ? 'inline-flex' : 'none';
+
+        gate.style.display = 'flex';
+        refreshIcons(gate);
+    }
+
+    function closeAuthGate() {
+        const gate = document.getElementById('aurelis-auth-gate');
+        if (gate) gate.style.display = 'none';
+        showAuthError('');
+    }
+
+    function applyRoleUIState(role, username = 'General User', persistGuest = true) {
+        currentAuthRole = role === 'admin' ? 'admin' : 'guest';
+        currentAuthUsername = currentAuthRole === 'admin' ? username : 'General User';
+
+        document.documentElement.setAttribute('data-role', currentAuthRole);
+
+        if (currentAuthRole === 'admin') {
+            sessionStorage.setItem(AUTH_ROLE_KEY, 'admin');
+            sessionStorage.setItem(AUTH_USER_KEY, currentAuthUsername);
+        } else if (persistGuest) {
+            sessionStorage.setItem(AUTH_ROLE_KEY, 'guest');
+            sessionStorage.removeItem(AUTH_USER_KEY);
+        }
+
+        // Update Top Navbar Badge & Action Button
+        const pill = document.getElementById('auth-role-pill');
+        const navBtn = document.getElementById('auth-nav-btn');
+        const navBtnText = document.getElementById('auth-nav-btn-text');
+
+        if (pill) {
+            pill.className = `auth-role-pill ${currentAuthRole === 'admin' ? 'is-admin' : 'is-guest'}`;
+            pill.innerHTML = currentAuthRole === 'admin'
+                ? `<i data-lucide="shield-check" style="width: 12px; height: 12px;"></i><span id="auth-role-label">ADMIN &bull; ${currentAuthUsername}</span>`
+                : `<i data-lucide="eye" style="width: 12px; height: 12px;"></i><span id="auth-role-label">GENERAL USER</span>`;
+            refreshIcons(pill);
+        }
+
+        if (navBtn && navBtnText) {
+            navBtnText.textContent = currentAuthRole === 'admin' ? 'Logout' : 'Admin Login';
+        }
+
+        // Update Settings Access Control Card
+        const settingsRole = document.getElementById('settings-session-role');
+        const settingsDesc = document.getElementById('settings-session-desc');
+        const settingsSwitchBtn = document.getElementById('settings-auth-switch-btn');
+
+        if (settingsRole && settingsDesc && settingsSwitchBtn) {
+            if (currentAuthRole === 'admin') {
+                settingsRole.textContent = `Active Tier: Administrator (${currentAuthUsername})`;
+                settingsDesc.textContent = 'Full access granted: ARP host blocking, Guest QoS throttling, hardware trust verification, and database management unlocked.';
+                settingsSwitchBtn.innerHTML = `<i data-lucide="log-out" style="width: 14px; height: 14px;"></i> Sign Out to General User`;
+            } else {
+                settingsRole.textContent = 'Active Tier: General User (Read-Only)';
+                settingsDesc.textContent = 'Passive monitoring and basic diagnostics enabled. Active ARP blocking, QoS throttling, and database mutations are locked.';
+                settingsSwitchBtn.innerHTML = `<i data-lucide="key-round" style="width: 14px; height: 14px;"></i> Elevate to Administrator`;
+            }
+            refreshIcons(settingsSwitchBtn);
+        }
+
+        // Force port scan mode back to 'common' if downgraded to General User
+        const portModeSelect = document.getElementById('port-scan-mode');
+        if (portModeSelect && currentAuthRole !== 'admin' && portModeSelect.value === 'extended') {
+            portModeSelect.value = 'common';
+        }
+    }
+
+    async function initAuthSystem() {
+        if (DESIGN_MODE) {
+            applyRoleUIState('admin', 'Designer');
+            return;
+        }
+        try {
+            const res = await fetch(`${API_BASE_URL}/auth/status`);
+            const data = await res.json();
+            if (data.success) {
+                isSetupRequired = Boolean(data.setup_required);
+                if (data.authenticated && data.role === 'admin') {
+                    applyRoleUIState('admin', data.username);
+                    closeAuthGate();
+                    return;
+                }
+            }
+        } catch (err) {
+            console.warn('Auth status check offline, defaulting to General User:', err);
+        }
+
+        sessionStorage.removeItem(AUTH_TOKEN_KEY);
+        const choseGuestThisSession = sessionStorage.getItem(AUTH_ROLE_KEY) === 'guest';
+        applyRoleUIState('guest', 'General User', choseGuestThisSession);
+
+        if (isSetupRequired || !choseGuestThisSession) {
+            openAuthGate(choseGuestThisSession);
+        }
+    }
+
+    // Auth Modal Event Listeners
+    document.getElementById('close-auth-gate-btn')?.addEventListener('click', closeAuthGate);
+
+    document.querySelectorAll('.auth-guest-continue-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            sessionStorage.removeItem(AUTH_TOKEN_KEY);
+            applyRoleUIState('guest', 'General User', true);
+            closeAuthGate();
+        });
+    });
+
+    document.getElementById('auth-nav-btn')?.addEventListener('click', () => {
+        if (currentAuthRole === 'admin') {
+            sessionStorage.removeItem(AUTH_TOKEN_KEY);
+            applyRoleUIState('guest', 'General User', true);
+            if (typeof window.closeTopologyInspector === 'function') window.closeTopologyInspector();
+        } else {
+            openAuthGate(true);
+        }
+    });
+
+    document.getElementById('settings-auth-switch-btn')?.addEventListener('click', () => {
+        document.getElementById('auth-nav-btn')?.click();
+    });
+
+    document.getElementById('auth-setup-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const username = document.getElementById('setup-username')?.value.trim();
+        const password = document.getElementById('setup-password')?.value || '';
+        const confirmPw = document.getElementById('setup-password-confirm')?.value || '';
+        const submitBtn = document.getElementById('auth-setup-submit');
+
+        if (password !== confirmPw) {
+            showAuthError('Passwords do not match.');
+            return;
+        }
+
+        if (submitBtn) submitBtn.disabled = true;
+        showAuthError('');
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/auth/setup`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                showAuthError(data.error || 'Root admin setup failed.');
+                return;
+            }
+            isSetupRequired = false;
+            sessionStorage.setItem(AUTH_TOKEN_KEY, data.token);
+            applyRoleUIState('admin', data.username);
+            closeAuthGate();
+        } catch (err) {
+            showAuthError('Failed to connect to Flask backend.');
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
+        }
+    });
+
+    document.getElementById('auth-login-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const username = document.getElementById('login-username')?.value.trim();
+        const password = document.getElementById('login-password')?.value || '';
+        const submitBtn = document.getElementById('auth-login-submit');
+
+        if (submitBtn) submitBtn.disabled = true;
+        showAuthError('');
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                showAuthError(data.error || 'Invalid credentials.');
+                return;
+            }
+            sessionStorage.setItem(AUTH_TOKEN_KEY, data.token);
+            document.getElementById('login-password').value = '';
+            applyRoleUIState('admin', data.username);
+            closeAuthGate();
+        } catch (err) {
+            showAuthError('Failed to connect to Flask backend.');
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
+        }
+    });
+
+    document.getElementById('admin-password-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const current_password = document.getElementById('current-admin-pw')?.value || '';
+        const new_password = document.getElementById('new-admin-pw')?.value || '';
+        const feedback = document.getElementById('admin-pw-feedback');
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/auth/password`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ current_password, new_password })
+            });
+            const data = await res.json();
+            if (feedback) {
+                feedback.style.display = 'block';
+                feedback.style.color = data.success ? 'var(--color-online)' : '#FF6B8B';
+                feedback.textContent = data.success ? data.message : (data.error || 'Password update failed.');
+            }
+            if (data.success) e.target.reset();
+        } catch (err) {
+            if (feedback) {
+                feedback.style.display = 'block';
+                feedback.style.color = '#FF6B8B';
+                feedback.textContent = 'Failed to communicate with backend.';
+            }
+        }
+    });
+
     let isBackendOnline = false;
     const INVENTORY_CACHE_KEY = 'aurelis-persistent-inventory-v1';
 
@@ -635,6 +908,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (badge.textContent !== displayStatus) badge.textContent = displayStatus;
                 }
 
+                cells[5].setAttribute('data-admin-only', 'true');
+
                 const hasDeleteBtn = Boolean(cells[5].querySelector('.inventory-delete-btn'));
                 const wantsDeleteBtn = Boolean(deleteBtnHTML);
                 if (hasDeleteBtn !== wantsDeleteBtn) {
@@ -661,7 +936,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td class="font-mono">${device.mac_address}</td>
                     <td class="font-mono" style="opacity: 0.7;">${timeString}</td>
                     <td><span class="badge ${badgeClass}">${displayStatus}</span></td>
-                    <td style="text-align: right; white-space: nowrap;">
+                    <td data-admin-only="true" style="text-align: right; white-space: nowrap;">
                         <button type="button" class="map-hud-edit-btn verify-device-btn" data-mac="${device.mac_address}" title="Label & Verify Hardware">
                             <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
                         </button>
@@ -1786,7 +2061,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     card.style.alignItems = 'flex-start';
 
                     const actionBtnHTML = (alert.action && alert.action.type === 'reapply_policy')
-                        ? `<div style="margin-top: 10px;">
+                        ? `<div data-admin-only="true" style="margin-top: 10px;">
                                <button type="button" class="btn-glass btn-glass-accent sec-reapply-btn" style="padding: 6px 14px; font-size: 11.5px;">
                                    <i data-lucide="shield-alert" style="width: 13px; height: 13px;"></i> ${alert.action.label || 'Re-Apply Policy Now'}
                                </button>
@@ -2054,7 +2329,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <td class="font-mono" style="white-space: nowrap;">${stat.avg_latency} ms</td>
                         <td class="font-mono" style="white-space: nowrap;">${stat.max_latency} ms</td>
                         <td class="font-mono" style="white-space: nowrap;">${stat.avg_packet_loss}%</td>
-                        <td style="text-align: right;">
+                        <td data-admin-only="true" style="text-align: right;">
                             <button type="button" class="stats-row-delete-btn" title="Remove target statistics" aria-label="Delete ${stat.ip_address}">&times;</button>
                         </td>
                     `;
@@ -2853,8 +3128,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const isolateCheck = document.getElementById('inspector-guest-isolate');
 
         if (trafficBox) {
-            // Hide traffic controls for the Gateway Router itself (mirrors backend hard guardrail)
-            trafficBox.style.display = isGateway ? 'none' : 'block';
+            // Hide traffic controls for Gateway Router or General Users
+            trafficBox.style.display = (!isGateway && currentAuthRole === 'admin') ? 'block' : 'none';
             const activePol = liveDevice.traffic_policy;
 
             if (activePol) {
@@ -3135,6 +3410,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     initScrollBellIndicator();
+
+    // Initialize Appliance Auth & RBAC State
+    initAuthSystem();
 
     // Hydrate persistent Device Inventory immediately (works both online and when Flask is stopped)
     hydratePersistentInventory();

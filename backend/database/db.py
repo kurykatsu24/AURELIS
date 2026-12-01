@@ -1,5 +1,6 @@
 import sqlite3
 import os
+from werkzeug.security import generate_password_hash, check_password_hash
 
 # Ensures the database file is created inside the backend/database folder
 DB_PATH = os.path.join(os.path.dirname(__file__), 'aurelis.db')
@@ -25,6 +26,17 @@ def init_db():
                 device_type TEXT,
                 is_trusted INTEGER DEFAULT 0,
                 last_hostname TEXT,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'admin',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
         """)
@@ -250,3 +262,64 @@ def delete_ping_logs_for_ip(ip_address):
         deleted_count = cursor.rowcount
         conn.commit()
         return deleted_count
+
+
+def has_admin_user() -> bool:
+    """Returns True once the initial root admin account has been claimed."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM users WHERE role = 'admin' LIMIT 1"
+        ).fetchone()
+        return row is not None
+
+
+def create_admin_user(username: str, password: str) -> dict:
+    """One-time first-boot root admin creation."""
+    clean_user = (username or "").strip()
+    if len(clean_user) < 3:
+        raise ValueError("Username must be at least 3 characters.")
+    if not password or len(password) < 6:
+        raise ValueError("Password must be at least 6 characters.")
+    if has_admin_user():
+        raise ValueError("Root administrator has already been initialized.")
+
+    pw_hash = generate_password_hash(password)
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')",
+            (clean_user, pw_hash)
+        )
+        conn.commit()
+        return {"id": cursor.lastrowid, "username": clean_user, "role": "admin"}
+
+
+def verify_admin_credentials(username: str, password: str) -> dict | None:
+    """Validates admin credentials against SQLite and returns user metadata."""
+    clean_user = (username or "").strip()
+    if not clean_user or not password:
+        return None
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT id, username, password_hash, role FROM users WHERE LOWER(username) = LOWER(?) AND role = 'admin'",
+            (clean_user,)
+        ).fetchone()
+        if row and check_password_hash(row["password_hash"], password):
+            return {"id": row["id"], "username": row["username"], "role": row["role"]}
+    return None
+
+
+def update_admin_password(username: str, current_password: str, new_password: str) -> bool:
+    """Rotates the administrator password after verifying the existing password."""
+    if not new_password or len(new_password) < 6:
+        raise ValueError("New password must be at least 6 characters.")
+    user = verify_admin_credentials(username, current_password)
+    if not user:
+        return False
+    new_hash = generate_password_hash(new_password)
+    with get_db_connection() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_hash, user["id"])
+        )
+        conn.commit()
+    return True
