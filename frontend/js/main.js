@@ -169,6 +169,28 @@ document.addEventListener('DOMContentLoaded', () => {
     let isBackendOnline = false;
     const INVENTORY_CACHE_KEY = 'aurelis-persistent-inventory-v1';
 
+    const KNOWN_GATEWAYS_KEY = 'aurelis-known-gateways-v1';
+
+    function getKnownGateways() {
+        try {
+            const raw = localStorage.getItem(KNOWN_GATEWAYS_KEY);
+            return new Set(raw ? JSON.parse(raw) : []);
+        } catch {
+            return new Set();
+        }
+    }
+
+    function rememberGatewayIp(ip) {
+        if (!ip) return;
+        const set = getKnownGateways();
+        if (!set.has(ip)) {
+            set.add(ip);
+            try {
+                localStorage.setItem(KNOWN_GATEWAYS_KEY, JSON.stringify([...set]));
+            } catch { }
+        }
+    }
+
     // Fetch Initial Network Info
     async function fetchNetworkInfo() {
         const ipDisplay = document.getElementById('gateway-ip-display');
@@ -183,6 +205,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 isBackendOnline = true;
                 window.aurelisLocalIp = data.local_ip;
                 window.aurelisGatewayIp = data.gateway_ip || null;
+                if (window.aurelisGatewayIp) rememberGatewayIp(window.aurelisGatewayIp);
                 window.aurelisSubnet = data.network_cidr || '';
                 ipDisplay.textContent = `SUBNET: ${data.network_cidr} (HOST: ${data.local_ip})`;
                 statusText.textContent = "Network Monitoring Active";
@@ -573,7 +596,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (state === 'reachable') {
                 badgeClass = 'badge-online';
-                displayStatus = 'Reachable';
+                const tier = (device.reachability_tier || 'ICMP').toUpperCase();
+                displayStatus = tier !== 'ICMP' ? `Reachable (${tier})` : 'Reachable';
             } else if (state === 'unreachable') {
                 badgeClass = 'badge-unreachable';
                 displayStatus = 'Unreachable';
@@ -582,7 +606,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const isInactive = state !== 'reachable';
             const shapeClass = getDeviceShapeClass(device.device_type);
             const trustHTML = device.is_trusted ? `<span class="trust-pill">TRUSTED</span>` : '';
-            const nameCellHTML = `<span class="device-name-cell"><span class="legend-shape ${shapeClass}" title="${(device.device_type || 'mobile').toUpperCase()}"></span><span>${device.hostname}</span>${trustHTML}</span>`;
+            const policy = device.traffic_policy;
+            const policyHTML = policy
+                ? (policy.mode === 'block'
+                    ? `<span class="policy-pill policy-blocked">BLOCKED</span>`
+                    : `<span class="policy-pill policy-guest">GUEST ${policy.bandwidth_kbps}K${policy.lan_isolated ? ' • ISO' : ''}</span>`)
+                : '';
+            const nameCellHTML = `<span class="device-name-cell"><span class="legend-shape ${shapeClass}" title="${(device.device_type || 'mobile').toUpperCase()}"></span><span>${device.hostname}</span>${trustHTML}${policyHTML}</span>`;
             const deleteBtnHTML = (allowDeleteInactive && isInactive)
                 ? `<button type="button" class="map-hud-edit-btn inventory-delete-btn" data-mac="${device.mac_address}" title="Remove Inactive Device">
                         <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
@@ -848,7 +878,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (statusDot) statusDot.className = 'status-dot online';
             }
 
-            if (data.gateway_ip) window.aurelisGatewayIp = data.gateway_ip;
+            if (data.gateway_ip) {
+                window.aurelisGatewayIp = data.gateway_ip;
+                rememberGatewayIp(data.gateway_ip);
+            }
 
             // --- NEW: Update Top Bar Last Scan Time ---
             const lastScanEl = document.querySelector('.last-scan span');
@@ -872,7 +905,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             isBackendOnline = true;
             const incomingSignature = `${data.last_scanned || ''}|${data.devices.length}|` +
-                data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.hostname}:${d.device_type}:${d.is_trusted}`).join(',');
+                data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.reachability_tier || 'ICMP'}:${d.hostname}:${d.device_type}:${d.is_trusted}:${d.traffic_policy ? d.traffic_policy.mode + d.traffic_policy.bandwidth_kbps : 'none'}`).join(',');
 
             if (incomingSignature !== lastDeviceSyncSignature) {
                 lastDeviceSyncSignature = incomingSignature;
@@ -904,11 +937,15 @@ document.addEventListener('DOMContentLoaded', () => {
                         device.missedScans = incomingStatus === 'reachable' ? 0 : 1;
                         device.seenInCurrentSession = true;
                         device.firstSeen = new Date();
+                        device.traffic_policy = device.traffic_policy || null; // <-- FIX: use `device`, not `existing`
                         deviceTracker.set(device.mac_address, device);
                         newDevicesFound++;
                         lastNewDeviceName = device.hostname || device.ip_address;
                     } else {
                         const existing = deviceTracker.get(device.mac_address);
+                        existing.status = incomingStatus;
+                        existing.reachability_tier = device.reachability_tier || existing.reachability_tier || 'ICMP';
+                        existing.seenInCurrentSession = true;
                         existing.ip_address = device.ip_address;
                         existing.hostname = device.hostname;
                         existing.raw_hostname = device.raw_hostname || existing.raw_hostname;
@@ -917,8 +954,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         existing.vendor = device.vendor || existing.vendor;
                         existing.is_randomized = device.is_randomized;
                         existing.is_trusted = device.is_trusted;
-                        existing.status = incomingStatus;
-                        existing.seenInCurrentSession = true;
+                        existing.traffic_policy = device.traffic_policy || null;
                         if (incomingStatus === 'reachable') {
                             existing.missedScans = 0;
                             existing.firstSeen = new Date();
@@ -1209,10 +1245,173 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initCustomIpDropdowns();
 
-    // Targeted Ping Execution (Syncs results back to Tracker)
+    // ==========================================
+    // Targeted Ping Execution: Burst & Continuous Live Stream
+    // ==========================================
     const runPingBtn = document.getElementById('run-ping-btn');
+    const startLivePingBtn = document.getElementById('start-live-ping-btn');
+    const stopLivePingBtn = document.getElementById('stop-live-ping-btn');
     const pingInput = document.getElementById('ping-target-input');
     const pingResultsPanel = document.getElementById('ping-results-panel');
+    const livePingChartWrap = document.getElementById('live-ping-chart-wrap');
+    const livePingStatusBadge = document.getElementById('live-ping-status-badge');
+    const livePingStatusText = document.getElementById('live-ping-status-text');
+
+    let activePingMode = 'burst';
+    let livePingEventSource = null;
+    let livePingChartInstance = null;
+    let livePingSessionStats = null;
+
+    function syncPingResultToDeviceTracker(ip, rawStatus, tier = 'ICMP') {
+        const pingStatus = normalizeDeviceStatus(rawStatus);
+        for (const [, device] of deviceTracker.entries()) {
+            if (device.ip_address === ip) {
+                device.status = pingStatus;
+                if (pingStatus === 'reachable') {
+                    device.reachability_tier = tier;
+                    device.seenInCurrentSession = true;
+                    device.missedScans = 0;
+                    device.firstSeen = new Date();
+                } else {
+                    device.missedScans = Math.max(1, device.missedScans || 1);
+                }
+                break;
+            }
+        }
+        saveInventoryToCache();
+        renderDevices();
+        if (document.getElementById('map')?.classList.contains('active')) {
+            drawNetworkMap();
+        }
+    }
+
+    function initLivePingChart() {
+        const canvas = document.getElementById('live-ping-chart');
+        if (!canvas) return;
+        if (livePingChartInstance) livePingChartInstance.destroy();
+
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, 210);
+        grad.addColorStop(0, 'rgba(81, 167, 248, 0.35)');
+        grad.addColorStop(1, 'rgba(81, 167, 248, 0.0)');
+
+        livePingChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'RTT (ms)',
+                        data: [],
+                        borderColor: '#51A7F8',
+                        backgroundColor: grad,
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 3,
+                        pointBackgroundColor: '#08090C',
+                        pointBorderColor: '#51A7F8'
+                    },
+                    {
+                        label: 'Jitter (ms)',
+                        data: [],
+                        borderColor: '#EA7B94',
+                        backgroundColor: 'transparent',
+                        borderWidth: 1.8,
+                        borderDash: [4, 4],
+                        fill: false,
+                        tension: 0.3,
+                        pointRadius: 2
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                plugins: {
+                    legend: {
+                        labels: { color: '#cbd5e1', font: { family: 'Space Mono', size: 11 } }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        grid: { color: 'rgba(255,255,255,0.06)' },
+                        ticks: { color: '#a7a9b2' }
+                    },
+                    x: {
+                        grid: { display: false },
+                        ticks: { color: '#a7a9b2', maxTicksLimit: 8, maxRotation: 0 }
+                    }
+                }
+            }
+        });
+    }
+
+    async function stopAndCommitLivePing(commitToDb = true) {
+        if (livePingEventSource) {
+            livePingEventSource.close();
+            livePingEventSource = null;
+        }
+
+        if (startLivePingBtn) startLivePingBtn.style.display = activePingMode === 'live' ? 'inline-flex' : 'none';
+        if (stopLivePingBtn) stopLivePingBtn.style.display = 'none';
+        if (pingInput) pingInput.disabled = false;
+
+        if (livePingStatusBadge) {
+            livePingStatusBadge.classList.remove('is-streaming');
+        }
+        if (livePingStatusText) {
+            livePingStatusText.textContent = 'STREAM STOPPED • SUMMARY SAVED';
+        }
+
+        const snapshot = livePingSessionStats;
+        livePingSessionStats = null;
+
+        if (commitToDb && snapshot && snapshot.packets_sent > 0) {
+            try {
+                await fetch(`${API_BASE_URL}/diagnostics/ping/commit`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(snapshot)
+                });
+                const historySection = document.getElementById('history');
+                if (historySection && historySection.classList.contains('active')) fetchHistory();
+                loadAnalyticsDashboard();
+            } catch (err) {
+                console.error('Failed to commit live ping summary:', err);
+            }
+        }
+    }
+
+    document.querySelectorAll('[data-ping-mode]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const nextMode = btn.getAttribute('data-ping-mode');
+            if (nextMode === activePingMode) return;
+
+            if (livePingEventSource) {
+                await stopAndCommitLivePing(true);
+            }
+
+            activePingMode = nextMode;
+            document.querySelectorAll('[data-ping-mode]').forEach(b => {
+                b.classList.toggle('active', b === btn);
+            });
+
+            if (activePingMode === 'burst') {
+                if (runPingBtn) runPingBtn.style.display = 'inline-flex';
+                if (startLivePingBtn) startLivePingBtn.style.display = 'none';
+                if (stopLivePingBtn) stopLivePingBtn.style.display = 'none';
+                if (livePingChartWrap) livePingChartWrap.style.display = 'none';
+                if (livePingStatusBadge) livePingStatusBadge.style.display = 'none';
+            } else {
+                if (runPingBtn) runPingBtn.style.display = 'none';
+                if (startLivePingBtn) startLivePingBtn.style.display = 'inline-flex';
+                if (stopLivePingBtn) stopLivePingBtn.style.display = 'none';
+            }
+        });
+    });
 
     if (runPingBtn) {
         runPingBtn.addEventListener('click', async () => {
@@ -1223,7 +1422,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             runPingBtn.disabled = true;
-            runPingBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Testing...`;
+            runPingBtn.innerHTML = `<i data-lucide="loader" class="map-scan-spinner" style="width: 14px; height: 14px;"></i> Probing...`;
             refreshIcons(runPingBtn);
 
             try {
@@ -1236,34 +1435,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 if (result.success) {
                     const data = result.data;
+                    const tier = (data.probe_method || 'ICMP').toUpperCase();
                     if (pingResultsPanel) pingResultsPanel.style.display = 'block';
+                    if (livePingChartWrap) livePingChartWrap.style.display = 'none';
+                    if (livePingStatusBadge) livePingStatusBadge.style.display = 'none';
 
-                    document.getElementById('res-status').textContent = data.status.toUpperCase();
+                    const statusEl = document.getElementById('res-status');
+                    statusEl.textContent = data.status.toUpperCase();
+                    statusEl.style.color = data.status === 'reachable' ? 'var(--color-online)' : '#FF6B8B';
+
+                    document.getElementById('res-probe-tier').textContent = data.status === 'reachable'
+                        ? `Verified via Layer ${tier === 'ARP' ? '2 ARP' : tier === 'TCP' ? '4 TCP' : '3 ICMP'}`
+                        : 'No reply across ARP / ICMP / TCP';
                     document.getElementById('res-loss').textContent = `${data.packet_loss_percent}%`;
+                    document.getElementById('res-latency-title').textContent = 'Avg Latency';
                     document.getElementById('res-latency').textContent = `${data.avg_latency_ms} ms`;
+                    document.getElementById('res-jitter-sub').textContent = `Min ${data.min_latency_ms} ms • Max ${data.max_latency_ms} ms`;
                     document.getElementById('res-received').textContent = `${data.packets_received}/${data.packets_sent}`;
+                    document.getElementById('res-minmax-sub').textContent = `${tier} burst probe`;
 
-                    // Sync the ping test result back to the central device tracker
-                    const pingStatus = normalizeDeviceStatus(data.status);
-                    for (const [, device] of deviceTracker.entries()) {
-                        if (device.ip_address === ip) {
-                            device.status = pingStatus;
-                            if (pingStatus === 'reachable') {
-                                device.seenInCurrentSession = true;
-                                device.missedScans = 0;
-                                device.firstSeen = new Date();
-                            } else {
-                                device.missedScans = Math.max(1, device.missedScans || 1);
-                            }
-                            break;
-                        }
-                    }
-
-                    saveInventoryToCache();
-                    renderDevices();
-                    if (document.getElementById('map')?.classList.contains('active')) {
-                        drawNetworkMap();
-                    }
+                    syncPingResultToDeviceTracker(ip, data.status, tier);
 
                     const historySection = document.getElementById('history');
                     if (historySection && historySection.classList.contains('active')) fetchHistory();
@@ -1280,6 +1471,105 @@ document.addEventListener('DOMContentLoaded', () => {
                 refreshIcons(runPingBtn);
             }
         });
+    }
+
+    if (startLivePingBtn) {
+        startLivePingBtn.addEventListener('click', () => {
+            const ip = pingInput?.value.trim();
+            if (!ip) {
+                alert("Please enter or select a valid IP address.");
+                return;
+            }
+
+            if (livePingEventSource) {
+                livePingEventSource.close();
+            }
+
+            livePingSessionStats = {
+                ip_address: ip,
+                packets_sent: 0,
+                packets_received: 0,
+                packet_loss_percent: 100.0,
+                avg_latency_ms: 0.0,
+                max_latency_ms: 0.0,
+                jitter_ms: 0.0,
+                probe_method: 'ICMP'
+            };
+
+            if (pingResultsPanel) pingResultsPanel.style.display = 'block';
+            if (livePingChartWrap) livePingChartWrap.style.display = 'block';
+            if (livePingStatusBadge) {
+                livePingStatusBadge.style.display = 'inline-flex';
+                livePingStatusBadge.classList.add('is-streaming');
+            }
+            if (livePingStatusText) {
+                livePingStatusText.textContent = `LIVE STREAMING (${ip}) • 1s INTERVAL`;
+            }
+
+            startLivePingBtn.style.display = 'none';
+            if (stopLivePingBtn) stopLivePingBtn.style.display = 'inline-flex';
+            if (pingInput) pingInput.disabled = true;
+
+            initLivePingChart();
+
+            const streamUrl = `${API_BASE_URL}/diagnostics/ping/stream?ip_address=${encodeURIComponent(ip)}`;
+            livePingEventSource = new EventSource(streamUrl);
+
+            livePingEventSource.onmessage = (event) => {
+                const tick = JSON.parse(event.data);
+                livePingSessionStats = {
+                    ip_address: tick.target,
+                    packets_sent: tick.packets_sent,
+                    packets_received: tick.packets_received,
+                    packet_loss_percent: tick.packet_loss_percent,
+                    avg_latency_ms: tick.avg_latency_ms,
+                    max_latency_ms: tick.max_latency_ms,
+                    jitter_ms: tick.jitter_ms,
+                    probe_method: tick.probe_method
+                };
+
+                const tier = (tick.probe_method || 'ICMP').toUpperCase();
+                const statusEl = document.getElementById('res-status');
+                statusEl.textContent = tick.status.toUpperCase();
+                statusEl.style.color = tick.status === 'reachable' ? 'var(--color-online)' : '#FF6B8B';
+
+                document.getElementById('res-probe-tier').textContent = tick.status === 'reachable'
+                    ? `Active via ${tier}`
+                    : 'Timeout (retrying...)';
+                document.getElementById('res-loss').textContent = `${tick.packet_loss_percent}%`;
+                document.getElementById('res-latency-title').textContent = 'Avg / Jitter';
+                document.getElementById('res-latency').textContent = `${tick.avg_latency_ms} ms`;
+                document.getElementById('res-jitter-sub').textContent = `Jitter: ${tick.jitter_ms} ms • Last: ${tick.rtt_ms !== null ? tick.rtt_ms + ' ms' : 'Timeout'}`;
+                document.getElementById('res-received').textContent = `${tick.packets_received}/${tick.packets_sent}`;
+                document.getElementById('res-minmax-sub').textContent = `Min ${tick.min_latency_ms} • Max ${tick.max_latency_ms} ms`;
+
+                if (livePingChartInstance) {
+                    livePingChartInstance.data.labels.push(tick.timestamp);
+                    livePingChartInstance.data.datasets[0].data.push(tick.rtt_ms);
+                    livePingChartInstance.data.datasets[1].data.push(tick.jitter_ms);
+
+                    if (livePingChartInstance.data.labels.length > 30) {
+                        livePingChartInstance.data.labels.shift();
+                        livePingChartInstance.data.datasets[0].data.shift();
+                        livePingChartInstance.data.datasets[1].data.shift();
+                    }
+                    livePingChartInstance.update('none');
+                }
+
+                syncPingResultToDeviceTracker(ip, tick.status, tier);
+            };
+
+            livePingEventSource.onerror = () => {
+                if (livePingStatusText) {
+                    livePingStatusText.textContent = 'STREAM INTERRUPTED';
+                }
+                stopAndCommitLivePing(true);
+            };
+        });
+    }
+
+    if (stopLivePingBtn) {
+        stopLivePingBtn.addEventListener('click', () => stopAndCommitLivePing(true));
     }
 
     // Targeted TCP Port & Service Scanner
@@ -1388,16 +1678,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 pingsData.data.forEach(ping => {
                     const tr = document.createElement('tr');
                     const badgeClass = ping.status === 'reachable' ? 'badge-online' : 'badge-offline';
+                    const method = (ping.probe_method || 'ICMP').toUpperCase();
                     tr.innerHTML = `
                         <td class="font-mono" style="opacity: 0.7;">${ping.timestamp}</td>
                         <td class="font-mono">${ping.ip_address}</td>
                         <td class="font-mono">${ping.avg_latency_ms} ms</td>
+                        <td><span class="probe-tier-pill">${method}</span></td>
                         <td><span class="badge ${badgeClass}">${ping.status.toUpperCase()}</span></td>
                     `;
                     historyPingsBody.appendChild(tr);
                 });
             } else if (historyPingsBody) {
-                historyPingsBody.innerHTML = `<tr><td colspan="4" style="text-align:center; opacity:0.6;">No ping diagnostics recorded yet.</td></tr>`;
+                historyPingsBody.innerHTML = `<tr><td colspan="5" style="text-align:center; opacity:0.6;">No ping diagnostics recorded yet.</td></tr>`;
             }
         } catch (error) {
             console.error("Failed to sync history logs:", error);
@@ -1493,6 +1785,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     card.style.gap = '20px';
                     card.style.alignItems = 'flex-start';
 
+                    const actionBtnHTML = (alert.action && alert.action.type === 'reapply_policy')
+                        ? `<div style="margin-top: 10px;">
+                               <button type="button" class="btn-glass btn-glass-accent sec-reapply-btn" style="padding: 6px 14px; font-size: 11.5px;">
+                                   <i data-lucide="shield-alert" style="width: 13px; height: 13px;"></i> ${alert.action.label || 'Re-Apply Policy Now'}
+                               </button>
+                           </div>`
+                        : '';
+
                     card.innerHTML = `
                         <div style="color: ${iconColor}; padding-top: 4px;">
                             <i data-lucide="${alert.icon}" style="width: 24px; height: 24px;"></i>
@@ -1505,9 +1805,34 @@ document.addEventListener('DOMContentLoaded', () => {
                             <p style="margin: 0 0 12px 0; opacity: 0.8; line-height: 1.5;">${alert.message}</p>
                             <div style="background: rgba(0,0,0,0.2); padding: 10px 14px; border-radius: 6px; font-size: 0.9rem; border: 1px solid rgba(255,255,255,0.05);">
                                 <strong style="color: var(--color-pink);">RECOMMENDATION:</strong> ${alert.recommendation}
+                                ${actionBtnHTML}
                             </div>
                         </div>
                     `;
+
+                    if (alert.action && alert.action.type === 'reapply_policy') {
+                        card.querySelector('.sec-reapply-btn')?.addEventListener('click', async (e) => {
+                            const btn = e.currentTarget;
+                            btn.disabled = true;
+                            btn.textContent = 'Applying...';
+                            try {
+                                const res = await fetch(`${API_BASE_URL}/traffic/policy`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify(alert.action)
+                                });
+                                const result = await res.json();
+                                if (result.success) {
+                                    fetchSecurityAlerts();
+                                    fetchAndSyncNetworkState(false);
+                                } else {
+                                    alert(result.error || 'Failed to re-apply policy.');
+                                }
+                            } catch (err) {
+                                console.error('Re-apply policy error:', err);
+                            }
+                        });
+                    }
                     securityAlertsContainer.appendChild(card);
                 });
                 refreshIcons(securityAlertsContainer);
@@ -1691,14 +2016,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     || window.findGatewayDevice?.(Array.from(deviceTracker.values()))?.ip_address
                     || null;
 
-                const isGatewayIp = (ip) =>
-                    (activeGwIp && ip === activeGwIp) || ip.endsWith('.1') || ip.endsWith('.254');
+                const knownGateways = getKnownGateways();
+                if (activeGwIp) knownGateways.add(activeGwIp);
 
-                // Prioritize Gateway / Router at the top of the list, then highest latency
+                const isGatewayIp = (ip) =>
+                    knownGateways.has(ip) || ip.endsWith('.1') || ip.endsWith('.254');
+
+                // Pin Active Gateway (#1), Historical Gateways (#2), then client hosts by latency
                 const statsData = [...statsResult.data].sort((a, b) => {
-                    const aGw = isGatewayIp(a.ip_address) ? 1 : 0;
-                    const bGw = isGatewayIp(b.ip_address) ? 1 : 0;
-                    if (aGw !== bGw) return bGw - aGw;
+                    const aRank = (activeGwIp && a.ip_address === activeGwIp) ? 2 : (isGatewayIp(a.ip_address) ? 1 : 0);
+                    const bRank = (activeGwIp && b.ip_address === activeGwIp) ? 2 : (isGatewayIp(b.ip_address) ? 1 : 0);
+                    if (aRank !== bRank) return bRank - aRank;
                     return b.avg_latency - a.avg_latency;
                 });
 
@@ -2281,6 +2609,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     localStorage.removeItem('aurelis-scan-interval');
                     localStorage.removeItem('aurelis-fx-mode');
                     localStorage.removeItem(INVENTORY_CACHE_KEY);
+                    localStorage.removeItem(KNOWN_GATEWAYS_KEY);
 
                     alert("Factory Reset complete. AURELIS will now reload.");
                     window.location.reload(); // Refresh the page to reset all memory states
@@ -2506,7 +2835,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const normalizedStatus = normalizeDeviceStatus(liveDevice.status);
 
         if (normalizedStatus === 'reachable') {
-            statusEl.textContent = 'REACHABLE';
+            const tier = (liveDevice.reachability_tier || 'ICMP').toUpperCase();
+            statusEl.textContent = `REACHABLE (${tier})`;
             statusEl.style.color = 'var(--color-online, #34D399)';
         } else if (normalizedStatus === 'unreachable') {
             statusEl.textContent = 'UNREACHABLE';
@@ -2514,6 +2844,30 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             statusEl.textContent = 'OFFLINE';
             statusEl.style.color = '#91636d';
+        }
+
+        const trafficBox = document.getElementById('inspector-traffic-controls');
+        const blockBtn = document.getElementById('inspector-block-btn');
+        const unblockBtn = document.getElementById('inspector-unblock-btn');
+        const rateSelect = document.getElementById('inspector-guest-rate');
+        const isolateCheck = document.getElementById('inspector-guest-isolate');
+
+        if (trafficBox) {
+            // Hide traffic controls for the Gateway Router itself (mirrors backend hard guardrail)
+            trafficBox.style.display = isGateway ? 'none' : 'block';
+            const activePol = liveDevice.traffic_policy;
+
+            if (activePol) {
+                blockBtn.style.display = activePol.mode === 'block' ? 'none' : 'inline-flex';
+                unblockBtn.style.display = 'inline-flex';
+                if (activePol.mode === 'guest') {
+                    rateSelect.value = String(activePol.bandwidth_kbps || 512);
+                    isolateCheck.checked = Boolean(activePol.lan_isolated);
+                }
+            } else {
+                blockBtn.style.display = 'inline-flex';
+                unblockBtn.style.display = 'none';
+            }
         }
 
         card.style.display = 'block';
@@ -2573,6 +2927,65 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    async function submitTrafficPolicy(mode) {
+        if (!inspectedMapDevice?.ip_address) return;
+        const rateVal = parseInt(document.getElementById('inspector-guest-rate')?.value || '512', 10);
+        const isolateVal = Boolean(document.getElementById('inspector-guest-isolate')?.checked);
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/traffic/policy`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    ip_address: inspectedMapDevice.ip_address,
+                    mac_address: inspectedMapDevice.mac_address,
+                    hostname: inspectedMapDevice.raw_hostname || inspectedMapDevice.hostname,
+                    mode,
+                    bandwidth_kbps: rateVal,
+                    lan_isolated: isolateVal
+                })
+            });
+            const result = await res.json();
+            if (!result.success) {
+                alert(result.error || 'Traffic control request blocked by guardrail.');
+                return;
+            }
+            const dev = deviceTracker.get(inspectedMapDevice.mac_address);
+            if (dev) {
+                dev.traffic_policy = result.policy;
+                window.openTopologyInspector(dev);
+            }
+            renderDevices();
+        } catch (err) {
+            console.error('Traffic policy failed:', err);
+            alert('Failed to apply traffic policy. Ensure Flask is running as Administrator.');
+        }
+    }
+
+    document.getElementById('inspector-block-btn')?.addEventListener('click', () => submitTrafficPolicy('block'));
+    document.getElementById('inspector-guest-btn')?.addEventListener('click', () => submitTrafficPolicy('guest'));
+
+    document.getElementById('inspector-unblock-btn')?.addEventListener('click', async () => {
+        if (!inspectedMapDevice?.mac_address) return;
+        const mac = inspectedMapDevice.mac_address;
+        try {
+            const res = await fetch(`${API_BASE_URL}/traffic/policy/${encodeURIComponent(mac)}`, {
+                method: 'DELETE'
+            });
+            const result = await res.json();
+            if (result.success) {
+                const dev = deviceTracker.get(mac);
+                if (dev) {
+                    dev.traffic_policy = null;
+                    window.openTopologyInspector(dev);
+                }
+                renderDevices();
+            }
+        } catch (err) {
+            console.error('Failed to release policy:', err);
+        }
+    });
+
     // ==========================================
     // Phase C: Hop-by-Hop Traceroute & Diagnostics Reset
     // ==========================================
@@ -2595,6 +3008,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function resetDiagnosticsPanels() {
+        // Stop & commit any running Continuous Live Ping stream before clearing panels
+        if (typeof stopAndCommitLivePing === 'function' && livePingEventSource) {
+            stopAndCommitLivePing(true);
+        }
+        if (livePingChartWrap) livePingChartWrap.style.display = 'none';
+        if (livePingStatusBadge) livePingStatusBadge.style.display = 'none';
+
         // 1. Reset Targeted Ping Test results & restore default active gateway IP
         const pingPanel = document.getElementById('ping-results-panel');
         const pingField = document.getElementById('ping-target-input');
