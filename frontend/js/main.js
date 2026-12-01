@@ -606,7 +606,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const isInactive = state !== 'reachable';
             const shapeClass = getDeviceShapeClass(device.device_type);
             const trustHTML = device.is_trusted ? `<span class="trust-pill">TRUSTED</span>` : '';
-            const nameCellHTML = `<span class="device-name-cell"><span class="legend-shape ${shapeClass}" title="${(device.device_type || 'mobile').toUpperCase()}"></span><span>${device.hostname}</span>${trustHTML}</span>`;
+            const policy = device.traffic_policy;
+            const policyHTML = policy
+                ? (policy.mode === 'block'
+                    ? `<span class="policy-pill policy-blocked">BLOCKED</span>`
+                    : `<span class="policy-pill policy-guest">GUEST ${policy.bandwidth_kbps}K${policy.lan_isolated ? ' • ISO' : ''}</span>`)
+                : '';
+            const nameCellHTML = `<span class="device-name-cell"><span class="legend-shape ${shapeClass}" title="${(device.device_type || 'mobile').toUpperCase()}"></span><span>${device.hostname}</span>${trustHTML}${policyHTML}</span>`;
             const deleteBtnHTML = (allowDeleteInactive && isInactive)
                 ? `<button type="button" class="map-hud-edit-btn inventory-delete-btn" data-mac="${device.mac_address}" title="Remove Inactive Device">
                         <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
@@ -899,7 +905,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             isBackendOnline = true;
             const incomingSignature = `${data.last_scanned || ''}|${data.devices.length}|` +
-                data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.reachability_tier || 'ICMP'}:${d.hostname}:${d.device_type}:${d.is_trusted}`).join(',');
+                data.devices.map(d => `${d.mac_address}:${d.ip_address}:${d.status}:${d.reachability_tier || 'ICMP'}:${d.hostname}:${d.device_type}:${d.is_trusted}:${d.traffic_policy ? d.traffic_policy.mode + d.traffic_policy.bandwidth_kbps : 'none'}`).join(',');
 
             if (incomingSignature !== lastDeviceSyncSignature) {
                 lastDeviceSyncSignature = incomingSignature;
@@ -931,6 +937,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         device.missedScans = incomingStatus === 'reachable' ? 0 : 1;
                         device.seenInCurrentSession = true;
                         device.firstSeen = new Date();
+                        device.traffic_policy = device.traffic_policy || null; // <-- FIX: use `device`, not `existing`
                         deviceTracker.set(device.mac_address, device);
                         newDevicesFound++;
                         lastNewDeviceName = device.hostname || device.ip_address;
@@ -947,8 +954,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         existing.vendor = device.vendor || existing.vendor;
                         existing.is_randomized = device.is_randomized;
                         existing.is_trusted = device.is_trusted;
-                        existing.status = incomingStatus;
-                        existing.seenInCurrentSession = true;
+                        existing.traffic_policy = device.traffic_policy || null;
                         if (incomingStatus === 'reachable') {
                             existing.missedScans = 0;
                             existing.firstSeen = new Date();
@@ -1779,6 +1785,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     card.style.gap = '20px';
                     card.style.alignItems = 'flex-start';
 
+                    const actionBtnHTML = (alert.action && alert.action.type === 'reapply_policy')
+                        ? `<div style="margin-top: 10px;">
+                               <button type="button" class="btn-glass btn-glass-accent sec-reapply-btn" style="padding: 6px 14px; font-size: 11.5px;">
+                                   <i data-lucide="shield-alert" style="width: 13px; height: 13px;"></i> ${alert.action.label || 'Re-Apply Policy Now'}
+                               </button>
+                           </div>`
+                        : '';
+
                     card.innerHTML = `
                         <div style="color: ${iconColor}; padding-top: 4px;">
                             <i data-lucide="${alert.icon}" style="width: 24px; height: 24px;"></i>
@@ -1791,9 +1805,34 @@ document.addEventListener('DOMContentLoaded', () => {
                             <p style="margin: 0 0 12px 0; opacity: 0.8; line-height: 1.5;">${alert.message}</p>
                             <div style="background: rgba(0,0,0,0.2); padding: 10px 14px; border-radius: 6px; font-size: 0.9rem; border: 1px solid rgba(255,255,255,0.05);">
                                 <strong style="color: var(--color-pink);">RECOMMENDATION:</strong> ${alert.recommendation}
+                                ${actionBtnHTML}
                             </div>
                         </div>
                     `;
+
+                    if (alert.action && alert.action.type === 'reapply_policy') {
+                        card.querySelector('.sec-reapply-btn')?.addEventListener('click', async (e) => {
+                            const btn = e.currentTarget;
+                            btn.disabled = true;
+                            btn.textContent = 'Applying...';
+                            try {
+                                const res = await fetch(`${API_BASE_URL}/traffic/policy`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify(alert.action)
+                                });
+                                const result = await res.json();
+                                if (result.success) {
+                                    fetchSecurityAlerts();
+                                    fetchAndSyncNetworkState(false);
+                                } else {
+                                    alert(result.error || 'Failed to re-apply policy.');
+                                }
+                            } catch (err) {
+                                console.error('Re-apply policy error:', err);
+                            }
+                        });
+                    }
                     securityAlertsContainer.appendChild(card);
                 });
                 refreshIcons(securityAlertsContainer);
@@ -2807,6 +2846,30 @@ document.addEventListener('DOMContentLoaded', () => {
             statusEl.style.color = '#91636d';
         }
 
+        const trafficBox = document.getElementById('inspector-traffic-controls');
+        const blockBtn = document.getElementById('inspector-block-btn');
+        const unblockBtn = document.getElementById('inspector-unblock-btn');
+        const rateSelect = document.getElementById('inspector-guest-rate');
+        const isolateCheck = document.getElementById('inspector-guest-isolate');
+
+        if (trafficBox) {
+            // Hide traffic controls for the Gateway Router itself (mirrors backend hard guardrail)
+            trafficBox.style.display = isGateway ? 'none' : 'block';
+            const activePol = liveDevice.traffic_policy;
+
+            if (activePol) {
+                blockBtn.style.display = activePol.mode === 'block' ? 'none' : 'inline-flex';
+                unblockBtn.style.display = 'inline-flex';
+                if (activePol.mode === 'guest') {
+                    rateSelect.value = String(activePol.bandwidth_kbps || 512);
+                    isolateCheck.checked = Boolean(activePol.lan_isolated);
+                }
+            } else {
+                blockBtn.style.display = 'inline-flex';
+                unblockBtn.style.display = 'none';
+            }
+        }
+
         card.style.display = 'block';
         refreshIcons(card);
     };
@@ -2862,6 +2925,65 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.getElementById('traceroute-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
             }
         });
+    });
+
+    async function submitTrafficPolicy(mode) {
+        if (!inspectedMapDevice?.ip_address) return;
+        const rateVal = parseInt(document.getElementById('inspector-guest-rate')?.value || '512', 10);
+        const isolateVal = Boolean(document.getElementById('inspector-guest-isolate')?.checked);
+
+        try {
+            const res = await fetch(`${API_BASE_URL}/traffic/policy`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    ip_address: inspectedMapDevice.ip_address,
+                    mac_address: inspectedMapDevice.mac_address,
+                    hostname: inspectedMapDevice.raw_hostname || inspectedMapDevice.hostname,
+                    mode,
+                    bandwidth_kbps: rateVal,
+                    lan_isolated: isolateVal
+                })
+            });
+            const result = await res.json();
+            if (!result.success) {
+                alert(result.error || 'Traffic control request blocked by guardrail.');
+                return;
+            }
+            const dev = deviceTracker.get(inspectedMapDevice.mac_address);
+            if (dev) {
+                dev.traffic_policy = result.policy;
+                window.openTopologyInspector(dev);
+            }
+            renderDevices();
+        } catch (err) {
+            console.error('Traffic policy failed:', err);
+            alert('Failed to apply traffic policy. Ensure Flask is running as Administrator.');
+        }
+    }
+
+    document.getElementById('inspector-block-btn')?.addEventListener('click', () => submitTrafficPolicy('block'));
+    document.getElementById('inspector-guest-btn')?.addEventListener('click', () => submitTrafficPolicy('guest'));
+
+    document.getElementById('inspector-unblock-btn')?.addEventListener('click', async () => {
+        if (!inspectedMapDevice?.mac_address) return;
+        const mac = inspectedMapDevice.mac_address;
+        try {
+            const res = await fetch(`${API_BASE_URL}/traffic/policy/${encodeURIComponent(mac)}`, {
+                method: 'DELETE'
+            });
+            const result = await res.json();
+            if (result.success) {
+                const dev = deviceTracker.get(mac);
+                if (dev) {
+                    dev.traffic_policy = null;
+                    window.openTopologyInspector(dev);
+                }
+                renderDevices();
+            }
+        } catch (err) {
+            console.error('Failed to release policy:', err);
+        }
     });
 
     // ==========================================

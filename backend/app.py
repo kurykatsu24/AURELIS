@@ -13,6 +13,7 @@ from backend.feature_modules.port_scanner import (
     audit_network_ports, detect_arp_spoofing, scan_host_ports,)
 from backend.feature_modules.pdf_exporter import generate_audit_pdf
 from backend.feature_modules.pcap_analyzer import analyze_pcap_bytes
+from backend.feature_modules.traffic_control import traffic_controller
 
 app = Flask(__name__)
 # Enable CORS for all routes so the standalone frontend can access the API
@@ -76,6 +77,12 @@ def run_scan_cycle():
             fut_devices = executor.submit(discover_devices, 0.25)
             fut_ping = executor.submit(run_ping, gateway_ip, 2)
             devices = fut_devices.result()
+            # Evaluate MAC Randomization Evasion Watchlist & attach active traffic policies
+            traffic_controller.evaluate_evasion_watchlist(devices)
+            active_policies = traffic_controller.get_active_policies_map()
+            for dev in devices:
+                mac_key = (dev.get("mac_address") or "").lower()
+                dev["traffic_policy"] = active_policies.get(mac_key)
             ping_res = fut_ping.result()
 
         connected = _is_network_connected(net_info, devices)
@@ -583,6 +590,12 @@ def _compute_security_audit():
         })
         score -= 5
 
+    # 6. SEC-006: MAC Randomization Evasion Tracking (Active Policy Watchlist)
+    sec006_events = traffic_controller.get_status_snapshot().get("sec006_events", [])
+    for ev in sec006_events:
+        alerts.append(ev)
+        score -= 10 if ev.get("auto_enforced") else 5
+
     score = max(0, min(100, score))
     return score, alerts
 
@@ -736,6 +749,70 @@ def api_delete_host_statistics(ip_address):
         return jsonify({"success": True, "deleted_count": deleted})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route("/api/traffic/status", methods=["GET"])
+def traffic_status():
+    """Return active single-host policies, evasion watchlist, and SEC-006 alerts."""
+    return jsonify({"success": True, **traffic_controller.get_status_snapshot()}), 200
+
+
+@app.route("/api/traffic/policy", methods=["POST"])
+def set_traffic_policy():
+    """Apply Single-Host Block or Router Guest Mode (Token-Bucket QoS + LAN Isolation)."""
+    payload = request.get_json(silent=True) or {}
+    ip_address = (payload.get("ip_address") or "").strip()
+    mac_address = (payload.get("mac_address") or "").strip().lower()
+    mode = (payload.get("mode") or "block").strip().lower()
+    bandwidth_kbps = int(payload.get("bandwidth_kbps") or 512)
+    lan_isolated = bool(payload.get("lan_isolated", False))
+    hostname = (payload.get("hostname") or "Unknown").strip()
+    previous_mac = (payload.get("previous_mac") or "").strip().lower()
+
+    if not ip_address:
+        return jsonify({"success": False, "error": "Target IP address is required."}), 400
+
+    try:
+        if previous_mac and previous_mac != mac_address:
+            traffic_controller.remove_policy(previous_mac, clear_watch=True)
+        if mac_address:
+            traffic_controller.dismiss_sec006_event(mac_address)
+
+        record = traffic_controller.apply_policy(
+            ip_address=ip_address,
+            mac_address=mac_address or None,
+            mode=mode,
+            bandwidth_kbps=bandwidth_kbps,
+            lan_isolated=lan_isolated,
+            hostname=hostname,
+        )
+
+        # Immediately update in-memory cache so UI reflects policy without waiting for next scan
+        with cache_lock:
+            for dev in latest_scan_cache["devices"]:
+                if (dev.get("mac_address") or "").lower() == record["mac_address"]:
+                    dev["traffic_policy"] = record
+
+        return jsonify({"success": True, "policy": record}), 200
+    except ValueError as guard_err:
+        return jsonify({"success": False, "error": str(guard_err)}), 403
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
+
+
+@app.route("/api/traffic/policy/<path:mac_address>", methods=["DELETE"])
+def delete_traffic_policy(mac_address):
+    """Unblock or disable Guest Mode and send immediate restorative ARP packets."""
+    try:
+        clean_mac = mac_address.strip().lower()
+        traffic_controller.remove_policy(clean_mac, clear_watch=True)
+        with cache_lock:
+            for dev in latest_scan_cache["devices"]:
+                if (dev.get("mac_address") or "").lower() == clean_mac:
+                    dev["traffic_policy"] = None
+        return jsonify({"success": True}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "error": str(exc)}), 500
         
 
 if __name__ == '__main__':

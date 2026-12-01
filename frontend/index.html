@@ -626,6 +626,42 @@
                                 <i data-lucide="shield-check" style="width: 13px; height: 13px;"></i> Edit / Trust
                             </button>
                         </div>
+
+                        <!-- Single-Host Traffic Control & Router Guest Mode -->
+                        <div id="inspector-traffic-controls" class="map-inspector-traffic">
+                            <div class="traffic-section-label font-mono">TRAFFIC CONTROL &amp; GUEST MODE</div>
+
+                            <div class="traffic-control-row">
+                                <button type="button" id="inspector-block-btn" class="btn-glass btn-glass-critical"
+                                    style="flex: 1;">
+                                    <i data-lucide="ban" style="width: 13px; height: 13px;"></i> Block Host
+                                </button>
+                                <button type="button" id="inspector-unblock-btn" class="btn-glass btn-glass-teal"
+                                    style="flex: 1; display: none;">
+                                    <i data-lucide="check-circle" style="width: 13px; height: 13px;"></i> Release Policy
+                                </button>
+                            </div>
+
+                            <div class="guest-mode-box">
+                                <div class="traffic-control-row" style="margin-bottom: 8px;">
+                                    <select id="inspector-guest-rate" class="panel-select"
+                                        style="flex: 1; font-size: 11px; padding: 6px 8px;">
+                                        <option value="256">Guest Cap: 256 Kbps</option>
+                                        <option value="512" selected>Guest Cap: 512 Kbps</option>
+                                        <option value="1000">Guest Cap: 1 Mbps</option>
+                                    </select>
+                                    <button type="button" id="inspector-guest-btn" class="btn-glass btn-glass-accent"
+                                        style="font-size: 11px; padding: 6px 10px;">
+                                        Apply Guest
+                                    </button>
+                                </div>
+
+                                <label class="guest-isolate-label">
+                                    <input type="checkbox" id="inspector-guest-isolate" checked>
+                                    <span>Isolate Guest from Local LAN Peers</span>
+                                </label>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </section>

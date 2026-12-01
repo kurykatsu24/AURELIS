@@ -2116,3 +2116,71 @@ body,
 [data-theme="light"] .ping-mode-switch {
     background: rgba(255, 255, 255, 0.85);
 }
+
+/* ==========================================================================
+   Single-Host Traffic Control, Router Guest Mode & Policy Pills
+   ========================================================================== */
+.map-inspector-traffic {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.traffic-section-label {
+    font-size: 10px;
+    letter-spacing: 0.7px;
+    color: var(--color-pink);
+    margin-bottom: 8px;
+}
+
+.traffic-control-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.guest-mode-box {
+    margin-top: 10px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.guest-isolate-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.guest-isolate-label input[type="checkbox"] {
+    accent-color: var(--color-pink);
+    width: 14px;
+    height: 14px;
+}
+
+.policy-pill {
+    font-family: var(--font-data);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+}
+
+.policy-blocked {
+    background: rgba(225, 29, 72, 0.18);
+    color: #FF6B8B;
+    border: 1px solid rgba(255, 77, 109, 0.48);
+}
+
+.policy-guest {
+    background: rgba(255, 179, 71, 0.16);
+    color: #FFB347;
+    border: 1px solid rgba(255, 179, 71, 0.45);
+}
