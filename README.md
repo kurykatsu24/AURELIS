@@ -264,28 +264,8 @@ The AURELIS dashboard is built as a single-page application (`frontend/index.htm
 
 ---
 
-## 8. Recommended Live Demo & Video Presentation Flow
+## 8. Development Team
 
-1. **Initial Boot & General User (Read-Only) Tier**
-   * Open the dashboard and dismiss the Auth Gate using **Continue as General User (Read-Only)**.
-   * Point out the `GENERAL USER` badge, active subnet detection in the top bar, and the automatic first network sweep populating the **Overview** KPIs, semi-donut chart, and live device preview.
-2. **Multi-Tier Diagnostics & Visualization**
-   * Open **Network Diagnostics**, run a **Continuous Live** ping against the Gateway to show real-time RTT/jitter streaming, then click **Stop & Save**.
-   * Run a **Quick Audit (17 Common Ports)** and a **Hop-by-Hop Route Tracer** (`1.1.1.1`) to show Layer 3 transit classification.
-   * Open **Packet Analyzer**, upload a sample `.pcap` / `.pcapng` trace, and filter decoded frames by protocol.
-3. **Administrator Elevation & Trust Management**
-   * Click **Admin Login** (or claim the root Administrator account on first boot) to unlock `[data-admin-only]` controls.
-   * In **Device Inventory**, label an unrecognized device and mark it as **Trusted Hardware**—then switch to **Security Recommendations** to show `SEC-001` resolved and the Posture Score increase.
-4. **3D Network Map & Active Layer 2 Defense**
-   * Switch to **Network Map**, toggle `Live` vs. `All` nodes, and click a test client node (e.g., a secondary phone/laptop) to open the **Click-to-Inspect** card.
-   * Demonstrate **Router Guest Mode** (`512 Kbps` + **Isolate Guest from Local LAN Peers**) or **Block Host**, then click **Release Policy** to show immediate restorative ARP rollback.
-5. **Audit Trail & Branded Reporting**
-   * Visit **Network History** and **Analytics & Reports**, select a host row to inspect its trend charts, and click **Export PDF Report** to download the final audit document.
-
----
-
-## 9. Development Team
-
-* **Kurt Allen R. Alorro:** Architecture, Frontend, Backend Integration
+* **Kurt Allen R. Alorro:** System Lead, Architecture, Frontend, Backend Integration
 * **Duke Salfred B. Bocala:** Network Discovery & Diagnostics Modules
 * **Jazylle Mae B. Senibalo:** Documentation, Reporting & Frontend Performance Optimizations
